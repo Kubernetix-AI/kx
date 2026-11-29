@@ -84,6 +84,8 @@ Names use letters, digits and _; an empty value needs --allow-empty.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runEnvList(cmd.Context(), a, cmd, listApp)
 		},
+		// kx env API_KEY=... (without set) must not print the value back.
+		Annotations: map[string]string{sensitiveArgs: "true"},
 	}
 	env.Flags().StringVar(&listApp, "app", "", "the `app` (default: the one this folder is linked to)")
 	env.AddCommand(list, set, unset)

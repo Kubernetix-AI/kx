@@ -195,12 +195,26 @@ func quickstart(a *App, cmd *cobra.Command) error {
 	return nil
 }
 
+// sensitiveArgs, in a command group's Annotations, says its arguments may hold
+// a secret (kx env: a value typed without kx env set). A mistyped
+// sub-command there is repeated only when it's close to one of the group's.
+const sensitiveArgs = "kx:sensitive-args"
+
 // unknownCommand explains a command that cmd (kx itself, or a group such as
-// kx token) doesn't have, suggesting the closest one it has.
+// kx token) doesn't have, suggesting the closest one it has. It never
+// repeats a word with "=" in it (NAME=VALUE), nor, in a group with
+// sensitiveArgs, a word that isn't close to a command: either may be a secret.
 func unknownCommand(cmd *cobra.Command, name string) error {
 	path := cmd.CommandPath()
 	what := fmt.Sprintf("%s has no command called %q.", path, name)
-	if s := cmd.SuggestionsFor(name); len(s) > 0 {
+	// Cobra offers every command close enough, in alphabetical order;
+	// suggest the nearest, as for options (kx env unst: unset, not list).
+	s := cmd.SuggestionsFor(name)
+	sort.SliceStable(s, func(i, j int) bool { return editDistance(name, s[i]) < editDistance(name, s[j]) })
+	if strings.Contains(name, "=") || (len(s) == 0 && cmd.Annotations[sensitiveArgs] != "") {
+		what = path + " has no command called that (kx doesn't show it: it may be a secret)."
+	}
+	if len(s) > 0 {
 		return &kxerr.Usage{What: what, Fix: "Did you mean: " + path + " " + s[0]}
 	}
 	if !cmd.HasParent() {

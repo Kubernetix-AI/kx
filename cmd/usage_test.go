@@ -85,18 +85,69 @@ func TestUnknownSubcommand_EveryGroup(t *testing.T) {
 	}
 	walk(newRoot(&App{}))
 	sort.Strings(groups)
-	if strings.Join(groups, ",") != "apps,completion,token" {
-		t.Fatalf("command groups = %v, want apps, completion and token", groups)
+	if strings.Join(groups, ",") != "apps,completion,env,token" {
+		t.Fatalf("command groups = %v, want apps, completion, env and token", groups)
 	}
 	for _, g := range groups {
 		args := append(strings.Fields(g), "zzqqxx")
 		h := newHarness(t)
 		h.expect(h.run(args...), 2)
 		want := "kx " + g + " has no command called \"zzqqxx\".\n"
+		if g == "env" { // a word kx env can't match may be a value: never repeated
+			want = "kx env has no command called that (kx doesn't show it: it may be a secret).\n"
+		}
 		if !strings.HasPrefix(h.err.String(), want) || !strings.HasSuffix(h.err.String(), ". See examples: kx "+g+" --help\n") {
 			t.Errorf("kx %s zzqqxx: stderr = %q", g, h.err.String())
 		}
 	}
+}
+
+// kx env's sub-commands are suggested like every group's, the nearest one
+// first. An argument of kx env may be a value typed without kx env set, so a
+// word kx can't match to one of its commands is never repeated; nor, on any
+// command, a word with "=" in it (NAME=VALUE).
+func TestUnknownSubcommand_Env(t *testing.T) {
+	const hidden = "kx env has no command called that (kx doesn't show it: it may be a secret).\n"
+	const envCommands = "Commands: list, set, unset. See examples: kx env --help\n"
+	checkUsage(t, []usageCase{
+		{[]string{"env", "lst"}, "kx env has no command called \"lst\".\nDid you mean: kx env list\n"},
+		{[]string{"env", "sett", "LOG_LEVEL=debug"}, "kx env has no command called \"sett\".\nDid you mean: kx env set\n"},
+		{[]string{"env", "UNSET", "OLD_FLAG"}, "kx env has no command called \"UNSET\".\nDid you mean: kx env unset\n"},
+		// The nearest wins: unst is one letter from unset and two from list;
+		// st is one from set and two from list.
+		{[]string{"env", "unst", "OLD_FLAG"}, "kx env has no command called \"unst\".\nDid you mean: kx env unset\n"},
+		{[]string{"env", "st", "LOG_LEVEL=debug"}, "kx env has no command called \"st\".\nDid you mean: kx env set\n"},
+
+		// A value typed without kx env set is never repeated.
+		{[]string{"env", "API_KEY=" + secretValue}, hidden + envCommands},
+		{[]string{"env", secretValue}, hidden + envCommands},
+		{[]string{"env", "zzqqxx"}, hidden + envCommands},
+		{[]string{"env", "API_KEY=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env has no command called that (kx doesn't show it: it may be a secret).","fix":"Commands: list, set, unset. See examples: kx env --help"}}` + "\n"},
+		{[]string{"env", secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env has no command called that (kx doesn't show it: it may be a secret).","fix":"Commands: list, set, unset. See examples: kx env --help"}}` + "\n"},
+
+		// NAME=VALUE is never repeated, whatever the command.
+		{[]string{"API_KEY=" + secretValue}, "kx has no command called that (kx doesn't show it: it may be a secret).\nSee every command: kx --help\n"},
+		{[]string{"token", "API_KEY=" + secretValue}, "kx token has no command called that (kx doesn't show it: it may be a secret).\nCommands: list, revoke. See examples: kx token --help\n"},
+	})
+}
+
+// The options kx env and kx scale have are suggested like every other
+// option, and a value typed after a mistyped option is never repeated.
+func TestUnknownFlag_Suggests_EnvAndScale(t *testing.T) {
+	checkUsage(t, []usageCase{
+		{[]string{"env", "set", "API_KEY", "--stdn"}, "kx env set doesn't have a --stdn option.\nDid you mean: --stdin\n"},
+		{[]string{"env", "set", "--from-fle", ".env"}, "kx env set doesn't have a --from-fle option.\nDid you mean: --from-file\n"},
+		{[]string{"env", "set", "A=", "--allowempty"}, "kx env set doesn't have a --allowempty option.\nDid you mean: --allow-empty\n"},
+		{[]string{"env", "set", "A=1", "--no-deplyo"}, "kx env set doesn't have a --no-deplyo option.\nDid you mean: --no-deploy\n"},
+		{[]string{"env", "unset", "OLD_FLAG", "--nowait"}, "kx env unset doesn't have a --nowait option.\nDid you mean: --no-wait\n"},
+		{[]string{"env", "--ap", "shop-api"}, "kx env doesn't have a --ap option.\nDid you mean: --app\n"},
+		{[]string{"env", "list", "--ap", "shop-api"}, "kx env list doesn't have a --ap option.\nDid you mean: --app\n"},
+		{[]string{"scale", "3", "--no-deplyo"}, "kx scale doesn't have a --no-deplyo option.\nDid you mean: --no-deploy\n"},
+		{[]string{"scale", "3", "--timout", "5m"}, "kx scale doesn't have a --timout option.\nDid you mean: --timeout\n"},
+		{[]string{"env", "set", "API_KEY", "--stdn=" + secretValue}, "kx env set doesn't have a --stdn option.\nDid you mean: --stdin\n"},
+		{[]string{"env", "set", "-stdin=" + secretValue}, "kx env set doesn't have a -s option.\nDid you mean: --stdin\n"},
+		{[]string{"env", "set", "API_KEY", "--stdn", "--json"}, `{"error":{"code":"usage","message":"kx env set doesn't have a --stdn option.","fix":"Did you mean: --stdin"}}` + "\n"},
+	})
 }
 
 // A command group run on its own does what it did before: kx apps lists the
