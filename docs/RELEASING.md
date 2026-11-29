@@ -69,6 +69,27 @@ first tag:
    including publishing the Action for it. Candidates never become "latest" and don't move the
    Action's `v1`.
 
+## Release reminder and Dependabot
+
+Every Monday the [Release reminder](../.github/workflows/release-reminder.yml) workflow opens an
+issue labelled `release-reminder`, "Release kx 1.2.3", when there are commits on `main` since
+the newest release and CI passed on `main`. It suggests a version from the table above, lists
+the commits and shows the tagging commands from the checklist below. It updates the issue while
+it is open and closes it once nothing is waiting. "URGENT:" in the title means a commit since
+the release mentions a security fix (GHSA-, CVE-, "security"), or govulncheck finds a known
+vulnerability in the released kx. The workflow never tags or releases anything, and its
+version is a guess: check it against the table.
+
+Dependabot's patch and minor updates are merged automatically once CI passes
+([dependabot-auto-merge.yml](../.github/workflows/dependabot-auto-merge.yml)); major updates
+wait for a person. GitHub doesn't start workflows for a merge that GitHub Actions makes, so
+after one, CI hasn't run on `main`'s newest commit. Run it before tagging (the reminder says
+when):
+
+```sh
+gh workflow run ci.yml --repo Kubernetix-AI/kx --ref main
+```
+
 ## Release checklist
 
 1. **CI is green on `main`.** The commit you release must be on `main` and its "CI" check must

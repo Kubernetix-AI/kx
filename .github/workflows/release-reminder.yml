@@ -1,0 +1,55 @@
+# Release reminder: every Monday, tells a repository admin what is waiting to
+# be released and how to tag it, in one issue labelled "release-reminder". It
+# opens the issue when there are commits on main since the newest release and
+# CI passed on main, updates it while it is open, and closes it once nothing is
+# waiting. "URGENT:" in the title means a commit since the release mentions a
+# security fix, or govulncheck finds a known vulnerability in the released kx.
+#
+# It never creates a tag or a release: a repository admin tags, as in
+# docs/RELEASING.md. See scripts/release-reminder.sh.
+name: Release reminder
+
+on:
+  schedule:
+    - cron: "7 9 * * 1" # Mondays, 09:07 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at once could both open an issue.
+concurrency:
+  group: release-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    name: Open, update or close the release reminder
+    if: github.repository == 'Kubernetix-AI/kx'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # main, its tags and commits
+      issues: write # open, update or close the reminder issue
+      actions: read # the CI runs on main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main's history and every tag
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install govulncheck
+        env:
+          GOVULNCHECK_VERSION: v1.9.0 # the version CI uses
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+
+      - name: Open, update or close the release reminder
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-reminder.sh
