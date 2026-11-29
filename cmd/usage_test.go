@@ -179,6 +179,21 @@ func TestUnknownFlag_Suggests(t *testing.T) {
 	})
 }
 
+// kx deploy's --repository and --tag, and kx login's --expires, are
+// suggested like every other option.
+func TestUnknownFlag_Suggests_TagsAndRepository(t *testing.T) {
+	checkUsage(t, []usageCase{
+		{[]string{"deploy", "--repositry", "shop"}, "kx deploy doesn't have a --repositry option.\nDid you mean: --repository\n"},
+		{[]string{"deploy", "--repositry=shop"}, "kx deploy doesn't have a --repositry option.\nDid you mean: --repository\n"},
+		{[]string{"deploy", "--repo", "shop"}, "kx deploy doesn't have a --repo option.\nDid you mean: --repository\n"},  // a prefix
+		{[]string{"deploy", "-repository", "shop"}, "kx deploy doesn't have a -r option.\nDid you mean: --repository\n"}, // one dash
+		{[]string{"deploy", "--tga", "1.4.0"}, "kx deploy doesn't have a --tga option.\nDid you mean: --tag\n"},
+		{[]string{"deploy", "--tags", "1.4.0"}, "kx deploy doesn't have a --tags option.\nDid you mean: --tag\n"},
+		{[]string{"login", "--expirs", "30d"}, "kx login doesn't have a --expirs option.\nDid you mean: --expires\n"},
+		{[]string{"deploy", "--repositry", "shop", "--json"}, `{"error":{"code":"usage","message":"kx deploy doesn't have a --repositry option.","fix":"Did you mean: --repository"}}` + "\n"},
+	})
+}
+
 // A mistake in how kx was called is explained before anything else, also on
 // a terminal with no login, where a command that needs one would otherwise
 // log in first.
