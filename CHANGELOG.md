@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.2.0
+
+### Fewer steps to a first deploy
+
+- `kx deploy` offers to write a Dockerfile for Node, Python and Go apps and static sites when
+  the folder has none, shows what it wrote, and carries on.
+
 ## 1.1.0
 
 - Added: `kx --version` and `kx -v` print what `kx version` prints (also with `--json`).
