@@ -62,6 +62,9 @@
 - kx never prints a value: not in its output, errors (they name the argument's position or
   the line of the file, never its text) or `--json`. In GitHub Actions it masks each value it
   sets before printing anything.
+- A mistyped `kx env` sub-command gets the nearest one (`kx env lst`: "Did you mean: kx env
+  list"; `kx env unst`: unset). A word kx can't match to one, such as a value typed without
+  `set`, isn't repeated in the error, nor is a `NAME=VALUE` typed in place of any command.
 - These commands need the Configure permission, and Deploy unless `--no-deploy`. Without them
   kx says so before changing anything, with a fix for where the token came from (log in again
   with Configure ticked, or in CI an API token with Configure; for Deploy, also `--no-deploy`);

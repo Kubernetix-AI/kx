@@ -89,3 +89,8 @@ Return errors rather than printing them; `App.Run` prints them through `api.Expl
 A command with sub-commands (like `kx token`) needs nothing more for mistakes: `newRoot` makes
 a mistyped sub-command say `kx token has no command called "lst".` with the closest one, and a
 mistyped option suggests the closest option, on every command.
+
+A group whose arguments may hold a secret (like `kx env`, where a value can be typed without
+`set`) adds `Annotations: map[string]string{sensitiveArgs: "true"}`: kx then repeats a mistyped
+sub-command only when it's close to one of the group's. A word with `=` in it is never
+repeated, on any command.
