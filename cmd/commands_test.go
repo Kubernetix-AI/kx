@@ -125,10 +125,11 @@ func TestUnknownFlag(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"logs", "--follow=maybe"}, "kx logs --follow doesn't take \"maybe\".\nSee examples: kx logs --help\n"},
-		{[]string{"logs", "-f=maybe"}, "kx logs --follow doesn't take \"maybe\".\nSee examples: kx logs --help\n"},
+		// An on/off option never repeats the value it was given (1.2.0).
+		{[]string{"logs", "--follow=maybe"}, "kx logs --follow doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx logs --help\n"},
+		{[]string{"logs", "-f=maybe"}, "kx logs --follow doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx logs --help\n"},
 		{[]string{"logs", "--since"}, "kx logs --since needs a value.\nSee examples: kx logs --help\n"},
-		{[]string{"token", "revoke", "x", "-y=maybe"}, "kx token revoke --yes doesn't take \"maybe\".\nSee examples: kx token revoke --help\n"},
+		{[]string{"token", "revoke", "x", "-y=maybe"}, "kx token revoke --yes doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx token revoke --help\n"},
 	} {
 		h.expect(h.run(tc.args...), 2)
 		if h.err.String() != tc.want {

@@ -197,8 +197,19 @@ func quickstart(a *App, cmd *cobra.Command) error {
 
 // sensitiveArgs, in a command group's Annotations, says its arguments may hold
 // a secret (kx env: a value typed without kx env set). A mistyped
-// sub-command there is repeated only when it's close to one of the group's.
+// sub-command there is repeated only when it's close to one of the group's,
+// and an option's value there, or an option kx can't read, never is.
 const sensitiveArgs = "kx:sensitive-args"
+
+// sensitive reports whether c is, or is under, a group with sensitiveArgs.
+func sensitive(c *cobra.Command) bool {
+	for ; c != nil; c = c.Parent() {
+		if c.Annotations[sensitiveArgs] != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // unknownCommand explains a command that cmd (kx itself, or a group such as
 // kx token) doesn't have, suggesting the closest one it has. It never
@@ -211,7 +222,7 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 	// suggest the nearest, as for options (kx env unst: unset, not list).
 	s := cmd.SuggestionsFor(name)
 	sort.SliceStable(s, func(i, j int) bool { return editDistance(name, s[i]) < editDistance(name, s[j]) })
-	if strings.Contains(name, "=") || (len(s) == 0 && cmd.Annotations[sensitiveArgs] != "") {
+	if strings.Contains(name, "=") || (len(s) == 0 && sensitive(cmd)) {
 		what = path + " has no command called that (kx doesn't show it: it may be a secret)."
 	}
 	if len(s) > 0 {
@@ -254,7 +265,20 @@ func flagError(c *cobra.Command, err error) error {
 			}
 		}
 	} else if m := invalidFlagValueRe.FindStringSubmatch(msg); m != nil {
-		what = fmt.Sprintf("%s --%s doesn't take %s.", path, m[3], m[1])
+		// An on/off option's value is never repeated, on any command: it can
+		// be a secret (kx env set --stdin=<value>). Nor is any value on a
+		// command with sensitiveArgs.
+		switch f := c.Flags().Lookup(m[3]); {
+		case f != nil && f.Value.Type() == "bool":
+			what = fmt.Sprintf("%s --%s doesn't take a value (kx doesn't show it: it may be a secret).", path, m[3])
+		case sensitive(c):
+			what = fmt.Sprintf("%s --%s doesn't take that value (kx doesn't show it: it may be a secret).", path, m[3])
+		default:
+			what = fmt.Sprintf("%s --%s doesn't take %s.", path, m[3], m[1])
+		}
+	} else if strings.HasPrefix(msg, "bad flag syntax: ") && sensitive(c) {
+		// The parser repeats the whole argument (--=<value>).
+		what = path + " can't read one of its options (kx doesn't show it: it may be a secret)."
 	} else if name, ok := strings.CutPrefix(msg, "flag needs an argument: --"); ok {
 		what = fmt.Sprintf("%s --%s needs a value.", path, name)
 	} else if m := shorthandNeedsRe.FindStringSubmatch(msg); m != nil {

@@ -65,6 +65,10 @@
 - A mistyped `kx env` sub-command gets the nearest one (`kx env lst`: "Did you mean: kx env
   list"; `kx env unst`: unset). A word kx can't match to one, such as a value typed without
   `set`, isn't repeated in the error, nor is a `NAME=VALUE` typed in place of any command.
+- An option that is on or off (`--stdin`, `--allow-empty`, `--no-deploy`, `--follow`, ...)
+  never repeats a value it was given, on any command: `kx env set --stdin=<value>` says
+  "kx env set --stdin doesn't take a value (kx doesn't show it: it may be a secret)." On
+  `kx env` and its commands, no option's value is repeated, nor an option kx can't read.
 - These commands need the Configure permission, and Deploy unless `--no-deploy`. Without them
   kx says so before changing anything, with a fix for where the token came from (log in again
   with Configure ticked, or in CI an API token with Configure; for Deploy, also `--no-deploy`);

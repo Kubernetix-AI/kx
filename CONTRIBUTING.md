@@ -92,5 +92,6 @@ mistyped option suggests the closest option, on every command.
 
 A group whose arguments may hold a secret (like `kx env`, where a value can be typed without
 `set`) adds `Annotations: map[string]string{sensitiveArgs: "true"}`: kx then repeats a mistyped
-sub-command only when it's close to one of the group's. A word with `=` in it is never
-repeated, on any command.
+sub-command only when it's close to one of the group's, and never an option's value or an
+option it can't read, there or in the group's commands. A word with `=` in it, and a value
+given to an on/off option, are never repeated, on any command.
