@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/kubernetix-ai/kx/internal/config"
 	"github.com/kubernetix-ai/kx/internal/kxerr"
@@ -57,6 +58,7 @@ More about a command: {{.CommandPath}} <command> --help{{end}}
 `
 
 func newRoot(a *App) *cobra.Command {
+	var showVersion bool
 	root := &cobra.Command{
 		Use:   "kx",
 		Short: "kx puts the app in this folder on Kubernetix.",
@@ -72,6 +74,9 @@ func newRoot(a *App) *cobra.Command {
 			if len(args) > 0 {
 				return unknownCommand(cmd, args[0])
 			}
+			if showVersion {
+				return printVersion(a)
+			}
 			return quickstart(a, cmd)
 		},
 	}
@@ -86,6 +91,7 @@ func newRoot(a *App) *cobra.Command {
 	pf.StringVar(&a.orgFlag, "org", "", "use this `org` (default: the folder's, then your last login)")
 	pf.StringVar(&a.apiURL, "api-url", "", "the Kubernetix API `address`")
 	_ = pf.MarkHidden("api-url")
+	root.Flags().BoolVarP(&showVersion, "version", "v", false, "show which kx this is, like kx version")
 
 	root.AddGroup(
 		&cobra.Group{ID: groupStart, Title: "Get started:"},
@@ -110,7 +116,41 @@ func newRoot(a *App) *cobra.Command {
 			c.Hidden = true
 		}
 	}
+	// Cobra adds kx completion (hidden) only when kx runs; adding it now
+	// lets guardGroups reach it too.
+	root.InitDefaultCompletionCmd()
+	guardGroups(root)
 	return root
+}
+
+// guardGroups makes every command group under c (kx token, kx apps, ...)
+// answer a mistyped sub-command the way kx answers a mistyped command,
+// instead of saying the group takes no arguments. A group run on its own
+// does what it did before.
+func guardGroups(c *cobra.Command) {
+	for _, g := range c.Commands() {
+		if !g.HasSubCommands() {
+			continue
+		}
+		g.SuggestionsMinimumDistance = c.Root().SuggestionsMinimumDistance
+		check := g.Args
+		g.Args = func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return unknownCommand(cmd, args[0])
+			}
+			if check == nil {
+				return nil
+			}
+			return check(cmd, args)
+		}
+		// Cobra shows the help of a group it can't run without checking
+		// its arguments, so give such a group (kx completion) a run that
+		// shows the same help.
+		if g.Run == nil && g.RunE == nil {
+			g.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
+		}
+		guardGroups(g)
+	}
 }
 
 // commandOrder is the order --help lists commands in (the order people
@@ -158,12 +198,24 @@ func quickstart(a *App, cmd *cobra.Command) error {
 	return nil
 }
 
+// unknownCommand explains a command that cmd (kx itself, or a group such as
+// kx token) doesn't have, suggesting the closest one it has.
 func unknownCommand(cmd *cobra.Command, name string) error {
-	fix := "See every command: kx --help"
+	path := cmd.CommandPath()
+	what := fmt.Sprintf("%s has no command called %q.", path, name)
 	if s := cmd.SuggestionsFor(name); len(s) > 0 {
-		fix = "Did you mean: kx " + s[0]
+		return &kxerr.Usage{What: what, Fix: "Did you mean: " + path + " " + s[0]}
 	}
-	return &kxerr.Usage{What: fmt.Sprintf("kx has no command called %q.", name), Fix: fix}
+	if !cmd.HasParent() {
+		return &kxerr.Usage{What: what, Fix: "See every command: kx --help"}
+	}
+	var names []string
+	for _, c := range cmd.Commands() {
+		if c.IsAvailableCommand() {
+			names = append(names, c.Name())
+		}
+	}
+	return &kxerr.Usage{What: what, Fix: "Commands: " + strings.Join(names, ", ") + ". See examples: " + path + " --help"}
 }
 
 var (
@@ -177,10 +229,19 @@ func flagError(c *cobra.Command, err error) error {
 	msg := err.Error()
 	path := c.CommandPath()
 	what := strings.TrimSuffix(msg, ".") + "."
+	typed := "" // an unknown option's name, to suggest the closest one
 	if name, ok := strings.CutPrefix(msg, "unknown flag: "); ok {
 		what = fmt.Sprintf("%s doesn't have a %s option.", path, name)
+		typed = strings.TrimPrefix(name, "--")
 	} else if name, ok := strings.CutPrefix(msg, "unknown shorthand flag: "); ok {
 		what = fmt.Sprintf("%s doesn't have a -%s option.", path, strings.SplitN(strings.Trim(name, "'"), "'", 2)[0])
+		// "'i' in -imgae": a word from the unknown letter on is usually a
+		// long option typed with one dash.
+		if _, word, ok := strings.Cut(name, " in -"); ok {
+			if word, _, _ = strings.Cut(word, "="); len(word) > 1 {
+				typed = word
+			}
+		}
 	} else if m := invalidFlagValueRe.FindStringSubmatch(msg); m != nil {
 		what = fmt.Sprintf("%s --%s doesn't take %s.", path, m[3], m[1])
 	} else if name, ok := strings.CutPrefix(msg, "flag needs an argument: --"); ok {
@@ -192,7 +253,58 @@ func flagError(c *cobra.Command, err error) error {
 		}
 		what = fmt.Sprintf("%s %s needs a value.", path, name)
 	}
+	if f := closestFlag(c, typed); f != "" {
+		return &kxerr.Usage{What: what, Fix: "Did you mean: --" + f}
+	}
 	return &kxerr.Usage{What: what, Fix: "See examples: " + path + " --help"}
+}
+
+// closestFlag returns the name of c's visible option nearest to typed, by
+// the rule kx suggests commands with (at most SuggestionsMinimumDistance
+// letters different, ignoring case, or the start of the name), or "" when
+// none is that close.
+func closestFlag(c *cobra.Command, typed string) string {
+	if typed == "" {
+		return ""
+	}
+	limit := c.Root().SuggestionsMinimumDistance
+	best, bestDist := "", 0
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		if f.Hidden {
+			return
+		}
+		d := editDistance(typed, f.Name)
+		if d > limit && !strings.HasPrefix(strings.ToLower(f.Name), strings.ToLower(typed)) {
+			return
+		}
+		if best == "" || d < bestDist {
+			best, bestDist = f.Name, d
+		}
+	})
+	return best
+}
+
+// editDistance is the Levenshtein distance between a and b, ignoring case:
+// the measure cobra suggests commands by.
+func editDistance(a, b string) int {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // usageArgs returns a cobra.PositionalArgs that allows min..max arguments
