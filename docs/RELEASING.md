@@ -69,10 +69,10 @@ first tag:
    including publishing the Action for it. Candidates never become "latest" and don't move the
    Action's `v1`.
 
-## Before releasing 1.1
+## Before releasing 1.2
 
-kx 1.1 relies on parts of the Kubernetix API that must be live in production first. Check each
-before tagging `v1.1.0` (a release candidate can go out before):
+kx 1.2 relies on parts of the Kubernetix API that must be live in production first. Check each
+before tagging `v1.2.0` (a release candidate can go out before):
 
 1. **Logins.** The dashboard's token page honours `expires=1d` (and `30d`) from `kx login`,
    and offers the Configure permission on the token it makes for kx.
