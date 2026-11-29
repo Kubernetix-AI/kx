@@ -182,7 +182,7 @@ func TestUnknownFlag_Suggests(t *testing.T) {
 // kx --version and kx -v print what kx version prints.
 func TestVersionFlag(t *testing.T) {
 	old := version.Version
-	version.Version = "1.0.1"
+	version.Version = "1.1.0"
 	defer func() { version.Version = old }()
 	h := newHarness(t)
 	for _, json := range []bool{false, true} {
@@ -192,7 +192,7 @@ func TestVersionFlag(t *testing.T) {
 		}
 		h.expect(h.run(cmd...), 0)
 		want := h.out.String()
-		if !strings.Contains(want, "1.0.1") {
+		if !strings.Contains(want, "1.1.0") {
 			t.Fatalf("kx %v = %q", cmd, want)
 		}
 		for _, alias := range [][]string{{"--version"}, {"-v"}, {"--version", "--json"}, {"--json", "-v"}} {
