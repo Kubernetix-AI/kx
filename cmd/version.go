@@ -16,13 +16,16 @@ func newVersionCmd(a *App) *cobra.Command {
 		Example: `  kx version
   kx version --json`,
 		Args: usageArgs(0, 0, ""),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			p := a.printer()
-			if a.jsonOut {
-				return p.PrintJSON(version.Get())
-			}
-			p.Result(version.String())
-			return nil
-		},
+		RunE: func(cmd *cobra.Command, args []string) error { return printVersion(a) },
 	}
+}
+
+// printVersion prints what kx version prints; kx --version does the same.
+func printVersion(a *App) error {
+	p := a.printer()
+	if a.jsonOut {
+		return p.PrintJSON(version.Get())
+	}
+	p.Result(version.String())
+	return nil
 }

@@ -85,3 +85,7 @@ func newNameCmd(a *App) *cobra.Command {
 ```
 
 Return errors rather than printing them; `App.Run` prints them through `api.Explain`.
+
+A command with sub-commands (like `kx token`) needs nothing more for mistakes: `newRoot` makes
+a mistyped sub-command say `kx token has no command called "lst".` with the closest one, and a
+mistyped option suggests the closest option, on every command.

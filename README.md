@@ -180,7 +180,7 @@ kx apps get shop-api
 | `kx token list` | Lists tokens: what each can do, when it expires, when it was last used. |
 | `kx token revoke <token>` | Revokes a token (by prefix, name or ID). |
 | `kx logout` | Revokes this computer's token on Kubernetix, then forgets it. If tokens were made with it, asks before revoking them too. |
-| `kx version` | Prints the version, commit, build date and platform. |
+| `kx version` | Prints the version, commit, build date and platform. `kx --version` and `kx -v` print the same. |
 
 ```sh
 kx whoami
