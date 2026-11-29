@@ -179,6 +179,34 @@ func TestUnknownFlag_Suggests(t *testing.T) {
 	})
 }
 
+// A mistake in how kx was called is explained before anything else, also on
+// a terminal with no login, where a command that needs one would otherwise
+// log in first.
+func TestUsage_BeforeAutoLogin(t *testing.T) {
+	for _, tc := range []usageCase{
+		{[]string{"deploy", "--imgae", "nginx"}, "kx deploy doesn't have a --imgae option.\nDid you mean: --image\n"},
+		{[]string{"status", "--jsno"}, "kx status doesn't have a --jsno option.\nDid you mean: --json\n"},
+		{[]string{"logs", "-since", "2h"}, "kx logs doesn't have a -s option.\nDid you mean: --since\n"},
+		{[]string{"apps", "lst"}, "kx apps has no command called \"lst\".\nDid you mean: kx apps list\n"},
+		{[]string{"deplyo"}, "kx has no command called \"deplyo\".\nDid you mean: kx deploy\n"},
+		{[]string{"rollback", "extra"}, "kx rollback takes no arguments.\nSee examples: kx rollback --help\n"},
+	} {
+		h := newHarness(t)
+		h.link("shop-api", appShopID, "acme-corp")
+		h.tty, h.password = true, tokCorp
+		code := h.run(tc.args...)
+		if code != 2 || h.err.String() != tc.want || h.out.String() != "" {
+			t.Errorf("kx %s: exit %d\nstderr %q\nwant   %q\nstdout %q", strings.Join(tc.args, " "), code, h.err.String(), tc.want, h.out.String())
+		}
+		if len(h.opened) != 0 {
+			t.Errorf("kx %s opened %v", strings.Join(tc.args, " "), h.opened)
+		}
+		if reqs := h.api.got(); len(reqs) != 0 {
+			t.Errorf("kx %s asked Kubernetix %v", strings.Join(tc.args, " "), reqs)
+		}
+	}
+}
+
 // kx --version and kx -v print what kx version prints.
 func TestVersionFlag(t *testing.T) {
 	old := version.Version

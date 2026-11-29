@@ -30,5 +30,6 @@ Options:
   -h, --help      help for kx
       --json      print machine-readable JSON
       --org org   use this org (default: the folder's, then your last login)
+  -v, --version   show which kx this is, like kx version
 
 More about a command: kx <command> --help
