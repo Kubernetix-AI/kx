@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # To run CI on main by hand: a merge that GitHub Actions makes (Dependabot's
+  # auto-merge) doesn't start the push run. The release reminder says when.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -114,12 +117,35 @@ jobs:
       - name: Check the archives against the release contract
         run: scripts/check-release-assets.sh --version "$(jq -r .version dist/metadata.json)" dist
 
+  automation:
+    name: Workflows and release reminder
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: v1.7.12
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: actionlint
+        run: actionlint
+      - name: shellcheck
+        run: shellcheck -x scripts/release-reminder.sh scripts/release-reminder.test.sh
+      - name: Release reminder tests
+        run: scripts/release-reminder.test.sh
+
   # The one check that branch protection requires: it passes only when every
   # job above passed.
   ci:
     name: CI
     if: always()
-    needs: [lint, test, vuln, build, release-snapshot]
+    needs: [lint, test, vuln, build, release-snapshot, automation]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

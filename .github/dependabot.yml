@@ -1,10 +1,32 @@
+# Each week's minor and patch updates for an ecosystem arrive as one pull
+# request; .github/workflows/dependabot-auto-merge.yml merges it once CI
+# passes. Major updates still come one per pull request and wait for a person.
+#
+# The cooldown makes Dependabot wait until a release has been out for a week
+# (a month for a major) before proposing it, so a broken or compromised
+# release has time to be noticed and withdrawn. It applies only to version
+# updates: security updates are proposed straight away.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    groups:
+      go-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    # GitHub Actions supports only default-days, not the semver-*-days keys.
+    cooldown:
+      default-days: 7
