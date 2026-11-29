@@ -244,7 +244,7 @@ kx apps get shop-api
 | `kx token list` | Lists tokens: what each can do, when it expires, when it was last used. |
 | `kx token revoke <token>` | Revokes a token (by prefix, name or ID). |
 | `kx logout` | Revokes this computer's token on Kubernetix, then forgets it. If tokens were made with it, asks before revoking them too. |
-| `kx version` | Prints the version, commit, build date and platform. |
+| `kx version` | Prints the version, commit, build date and platform. `kx --version` and `kx -v` print the same. |
 
 ```sh
 kx whoami
@@ -361,6 +361,16 @@ above.
 | 10 | Docker isn't installed or isn't running |
 
 ## Use in CI
+
+Create the app first: run `kx deploy` once from your computer (it offers to create the app),
+or create it in the Kubernetix dashboard. In CI, `--app` (the Action's `app:` input) deploys to
+an app that already exists. To let the first CI run create the app instead, run
+`kx link <name>` once, commit the `.kx.json` it writes, and leave out `--app` (`app:`). That
+run needs a token that can deploy every app (Settings → API tokens): a deploy token made on
+an app's Deploy tab only reaches that app. If you later delete the app, the next CI run
+creates it again. To stop that, remove `.kx.json` (or the workflow), or, once the app exists,
+run `kx link <name>` again and commit the `.kx.json` it writes, which then includes the app's
+ID.
 
 Create a deploy token on the app's Deploy tab in the dashboard, save it as a secret named
 `KX_TOKEN`, and run `kx deploy`. On GitHub, the `Kubernetix-AI/deploy@v1` Action does this
