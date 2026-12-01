@@ -94,8 +94,10 @@ A group whose arguments may hold a secret (like `kx env`, where a value can be t
 `set`) adds `Annotations: map[string]string{sensitiveArgs: "true"}`: kx then repeats a mistyped
 sub-command only when it's close to one of the group's, and never an option's value or an
 option it can't read, there or in the group's commands; and it refuses an option's value with
-`=` in it before the command runs. `flagError` reads the flag parser's typed errors; a parser
-error of another kind is shown as the parser words it, except under `sensitiveArgs`.
+`=` in it before the command runs, except an option annotated `pathOption` (`--from-file`)
+whose value names a file. `flagError` reads the flag parser's typed errors; an option the parser
+can't read (`---image`) is shown as the parser words it unless it has `=` in it, and a parser
+error of another kind is too, except under `sensitiveArgs`.
 
 A value given to an on/off option is never repeated, on any command. Nor is a word with `=` in
 it that kx can't use, since it may be a `NAME=VALUE` typed in the wrong place (`kx env set

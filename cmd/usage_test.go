@@ -175,8 +175,15 @@ func TestInvalidFlagValue_NeverShown(t *testing.T) {
 		// An option kx can't read: on kx env not repeated; elsewhere as in 1.1.0.
 		{[]string{"env", "set", "API_KEY", "--=" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"},
 		{[]string{"env", "set", "---stdin=" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"},
+		{[]string{"env", "set", "---" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"}, // no "=" in it
 		{[]string{"env", "--=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env can't read one of its options (kx doesn't show it: it may be a secret).","fix":"See examples: kx env --help"}}` + "\n"},
-		{[]string{"deploy", "--=x"}, "bad flag syntax: --=x.\nSee examples: kx deploy --help\n"},
+		// Elsewhere it isn't repeated when it has "=" in it (it may be a
+		// secret: --=$TOKEN), and is otherwise as the parser says it.
+		{[]string{"deploy", "--=x"}, "kx deploy can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx deploy --help\n"},
+		{[]string{"deploy", "--=API_KEY=" + secretValue}, "kx deploy can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx deploy --help\n"},
+		{[]string{"status", "---API_KEY=" + secretValue}, "kx status can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx status --help\n"},
+		{[]string{"logs", "--=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx logs can't read one of its options (kx doesn't show it: it may be a secret).","fix":"See examples: kx logs --help"}}` + "\n"},
+		{[]string{"deploy", "---image"}, "bad flag syntax: ---image.\nSee examples: kx deploy --help\n"},
 	})
 }
 

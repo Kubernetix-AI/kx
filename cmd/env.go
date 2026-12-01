@@ -59,6 +59,7 @@ Names use letters, digits and _; an empty value needs --allow-empty.`,
 	}
 	addConfigureFlags(set, &setFlags)
 	set.Flags().StringVar(&in.fromFile, "from-file", "", "read NAME=VALUE lines from this `file` (such as .env)")
+	_ = set.Flags().SetAnnotation("from-file", pathOption, []string{"true"})
 	set.Flags().BoolVar(&in.stdin, "stdin", false, "read the one variable's value from standard input (or ask for it), never shown")
 	set.Flags().BoolVar(&in.allowEmpty, "allow-empty", false, "allow empty values (to remove a variable, use kx env unset)")
 
@@ -391,10 +392,7 @@ const maxEnvFile = 1 << 20
 // A file kx can't read isn't named either: --from-file's value may be a
 // secret that took the file's place.
 func readEnvFile(a *App, name string, allowEmpty bool) ([][2]string, error) {
-	path := name
-	if !filepath.IsAbs(path) && a.Dir != "" {
-		path = filepath.Join(a.Dir, path)
-	}
+	path := a.inDir(name)
 	cantRead := &kxerr.Usage{What: "kx can't read the --from-file file (kx doesn't show its name: it may be a secret).", Fix: "Check the --from-file path, then run the command again."}
 	f, err := os.Open(path) //nolint:gosec // G304: the file the person named
 	if err != nil {
@@ -439,6 +437,20 @@ func readEnvFile(a *App, name string, allowEmpty bool) ([][2]string, error) {
 		return nil, cantRead
 	}
 	return out, nil
+}
+
+// inDir is the path name names from kx's working directory.
+func (a *App) inDir(name string) string {
+	if !filepath.IsAbs(name) && a.Dir != "" {
+		return filepath.Join(a.Dir, name)
+	}
+	return name
+}
+
+// isFile reports whether path is a file kx could read (not a folder).
+func isFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.IsDir()
 }
 
 // envFileValue unquotes a value from an env file; ok is false for a

@@ -71,7 +71,7 @@ func newRoot(a *App) *cobra.Command {
 		SilenceUsage:  true,
 		// Every command runs this before its own run, so before kx logs in
 		// or asks Kubernetix anything.
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return refuseNameValueOptions(cmd) },
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return refuseNameValueOptions(a, cmd) },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return unknownCommand(cmd, args[0])
@@ -118,7 +118,9 @@ func newRoot(a *App) *cobra.Command {
 		}
 	}
 	// Cobra adds kx completion (hidden) only when kx runs; adding it now
-	// lets guardGroups reach it too.
+	// lets guardGroups reach it too. Its shells write to the output the root
+	// has at this point, so give it kx's.
+	root.SetOut(a.Stdout)
 	root.InitDefaultCompletionCmd()
 	completionShells(root)
 	guardGroups(root)
@@ -242,15 +244,24 @@ func nameValueGiven(where string) string {
 	return where + " was given NAME=VALUE (kx doesn't show it: it may be a secret)."
 }
 
+// pathOption, in an option's annotations, says its value is a file's path
+// (kx env set --from-file): a path with "=" in it that names a file is
+// used, not refused by refuseNameValueOptions.
+const pathOption = "kx:path"
+
 // refuseNameValueOptions refuses, before cmd runs, an option's value with
 // "=" in it where it can't be right: any option of a command with
-// sensitiveArgs (kx env set --app, --from-file, ...), and --app or --org on
-// every command (no app or organization name has one).
-func refuseNameValueOptions(cmd *cobra.Command) error {
+// sensitiveArgs (kx env set --app, --timeout, ...), and --app or --org on
+// every command (no app or organization name has one). A pathOption's value
+// is refused only when it isn't a file.
+func refuseNameValueOptions(a *App, cmd *cobra.Command) error {
+	namesFile := func(f *pflag.Flag) bool {
+		return f.Annotations[pathOption] != nil && isFile(a.inDir(f.Value.String()))
+	}
 	var bad string
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
 		if bad == "" && f.Changed && mayBeSecret(f.Value.String()) &&
-			(sensitive(cmd) || f.Name == "app" || f.Name == "org") {
+			(sensitive(cmd) || f.Name == "app" || f.Name == "org") && !namesFile(f) {
 			bad = f.Name
 		}
 	})
@@ -293,8 +304,10 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 
 // flagError rewrites the flag parser's errors (which can carry Go parse
 // errors) as kx's two lines. It reads the parser's typed errors, never its
-// text; an error of another kind keeps the parser's message, except on a
-// command with sensitiveArgs, where kx doesn't know what it repeats.
+// text. An option the parser can't read (---image) keeps the parser's
+// message, unless it has "=" in it; an error of another kind keeps it too,
+// except on a command with sensitiveArgs, where kx doesn't know what it
+// repeats.
 func flagError(c *cobra.Command, err error) error {
 	path := c.CommandPath()
 	what := strings.TrimSuffix(err.Error(), ".") + "."
@@ -328,13 +341,15 @@ func flagError(c *cobra.Command, err error) error {
 		default:
 			what = fmt.Sprintf("%s --%s doesn't take %q.", path, f.Name, invalid.GetValue())
 		}
-	case errors.As(err, &syntax) && !sensitive(c):
-		// As the parser says it: bad flag syntax: --=x.
+	case errors.As(err, &syntax) && !sensitive(c) && !mayBeSecret(syntax.GetSpecifiedFlag()):
+		// As the parser says it: bad flag syntax: ---image.
+	case errors.As(err, &syntax):
+		// The parser repeats the whole argument (--=<value>).
+		what = path + " can't read one of its options (kx doesn't show it: it may be a secret)."
 	case errors.As(err, &needs):
 		what = fmt.Sprintf("%s --%s needs a value.", path, needs.GetFlag().Name)
 	case sensitive(c):
-		// The parser repeats the whole argument (--=<value>), or kx can't
-		// tell what it repeats.
+		// kx can't tell what the parser's message repeats.
 		what = path + " can't read one of its options (kx doesn't show it: it may be a secret)."
 	}
 	if f := closestFlag(c, typed); f != "" {

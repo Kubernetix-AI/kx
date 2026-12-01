@@ -72,13 +72,15 @@
   is repeated, nor an option kx can't read, nor the name of a `--from-file` file it can't read.
 - A word with `=` in it may be a `NAME=VALUE` typed in the wrong place (`kx env set --app $APP
   DB_URL=$DB_URL` with `$APP` empty gives `--app` the variable), so kx never repeats one it
-  can't use, on any command. As the value of any `kx env` option, of `--app` or `--org` on
-  every command, or in `KX_APP` or `KX_ORG`, kx refuses it (exit 2) before it logs in or asks
-  Kubernetix anything: "kx env set --app was given NAME=VALUE (kx doesn't show it: it may be a
-  secret)." (In 1.1.0 kx asked Kubernetix for such an `--app` and repeated it in "There's no
-  app called ...", and repeated such an `--org` in "You asked for ...".) `kx link`,
-  `kx apps get`, `kx token revoke` and `kx deploy`'s `--tag`, `--repository`, `--image`,
-  `--build` and `--dockerfile` leave it out of their messages too.
+  can't use, on any command. As the value of any `kx env` option (except a `--from-file` path
+  that names a file), of `--app` or `--org` on every command, or in `KX_APP` or `KX_ORG`, kx
+  refuses it (exit 2) before it logs in or asks Kubernetix anything: "kx env set --app was
+  given NAME=VALUE (kx doesn't show it: it may be a secret)." (In 1.1.0 kx asked Kubernetix for
+  such an `--app` and repeated it in "There's no app called ...", and repeated such an `--org`
+  in "You asked for ...".) `kx link`, `kx apps get`, `kx token revoke` and `kx deploy`'s
+  `--tag`, `--repository`, `--image`, `--build` and `--dockerfile` leave it out of their
+  messages too, and so does every command for an option it can't read (`--=<value>`): "kx
+  deploy can't read one of its options (kx doesn't show it: it may be a secret)."
 - `--timeout` that isn't a length of time names the command it was given to, with a fix that
   keeps the change: "kx env set --timeout takes a length of time from 10s to 24h, like 18m or
   1h." then "Run kx env set again with a length of time, like --timeout 20m." (it said

@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,8 +18,10 @@ import (
 type echoCase []string
 
 // nameValueCases gives every kx command (hidden ones included) a NAME=VALUE
-// word: as its first and second argument, and as the value of each of its
-// options that takes one (its own and the ones every command has).
+// word: as its first and second argument, as the value of each of its
+// options that takes one (its own and the ones every command has), and in
+// an option the parser can't read (--=word, ---word). Each command also runs
+// with nothing added, for the setups whose word is in the environment.
 func nameValueCases(word string) []echoCase {
 	var out []echoCase
 	var walk func(c *cobra.Command)
@@ -28,7 +31,7 @@ func nameValueCases(word string) []echoCase {
 			return append(append(echoCase{}, path...), extra...)
 		}
 		if c.Runnable() {
-			out = append(out, with(word), with("x", word))
+			out = append(out, with(), with(word), with("x", word), with("--="+word), with("---"+word))
 			c.Flags().VisitAll(func(f *pflag.Flag) {
 				if f.Value.Type() != "bool" {
 					out = append(out, with("--"+f.Name, word), with("--"+f.Name+"="+word))
@@ -197,6 +200,11 @@ func TestCompletionShells_NoArguments(t *testing.T) {
 	if !strings.Contains(h.out.String(), "Usage:\n  kx completion bash") {
 		t.Fatalf("kx completion bash --help printed:\n%s", h.out.String())
 	}
+	// The script goes to kx's standard output.
+	h.expect(h.run("completion", "bash"), 0)
+	if !strings.Contains(h.out.String(), "# bash completion V2 for kx") {
+		t.Fatalf("kx completion bash printed:\n%.300s", h.out.String())
+	}
 }
 
 // An app or organization name with "=" in it from KX_APP or KX_ORG is
@@ -291,5 +299,42 @@ func TestFlagError_OtherErrors(t *testing.T) {
 		if err := flagError(c, fmt.Errorf("parsing: %w", odd)); !errors.As(err, &u) || u.What != tc.want {
 			t.Errorf("kx %v: %v, want %q", tc.path, err, tc.want)
 		}
+	}
+}
+
+// --from-file takes a file's path, which can have "=" in it: a file that
+// exists is read; a path with "=" that isn't a file is refused like any
+// kx env option's value with "=" in it, without repeating it.
+func TestEnvSet_FromFilePathWithEquals(t *testing.T) {
+	h := configured(t)
+	if err := os.MkdirAll(filepath.Join(h.dir, "region=eu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.dir, "region=eu", "prod.env"), []byte("LOG_LEVEL=info\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.expect(h.run("env", "set", "--from-file", "region=eu/prod.env", "--no-deploy"), 0)
+	if len(h.api.envPatches) != 1 || fmt.Sprint(h.api.envPatches[0]) != "map[set:map[LOG_LEVEL:info]]" {
+		t.Fatalf("PATCH env bodies = %v", h.api.envPatches)
+	}
+	h.expect(h.run("env", "set", "--from-file="+filepath.Join(h.dir, "region=eu", "prod.env"), "--no-deploy"), 0)
+	if len(h.api.envPatches) != 2 {
+		t.Fatalf("PATCH env bodies = %v", h.api.envPatches)
+	}
+	// Only --from-file takes a path: --app naming that file is refused.
+	h.expect(h.run("env", "set", "--app", "region=eu/prod.env", "LOG_LEVEL=debug", "--no-deploy"), 2)
+	if want := given("kx env set --app", "See examples: kx env set --help"); h.err.String() != want {
+		t.Errorf("--app region=eu/prod.env: stderr = %q, want %q", h.err.String(), want)
+	}
+	// A path that isn't a file: not read, not repeated.
+	for _, path := range []string{"region=eu/missing.env", "region=eu", "API_KEY=" + secretValue} {
+		h.expect(h.run("env", "set", "--from-file", path, "--no-deploy"), 2)
+		if want := given("kx env set --from-file", "See examples: kx env set --help"); h.err.String() != want {
+			t.Errorf("--from-file %s: stderr = %q, want %q", path, h.err.String(), want)
+		}
+	}
+	h.noSecrets(secretValue)
+	if len(h.api.envPatches) != 2 {
+		t.Fatalf("changed the app after a refused --from-file: %v", h.api.envPatches)
 	}
 }
