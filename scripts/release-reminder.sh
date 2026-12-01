@@ -309,15 +309,16 @@ EOF
     local args="--action-version $NEXT ${NEW_KX:-$PINNED_KX}"
     if [ "$NEXT" = "$NEW_KX" ]; then args="$NEXT"; fi
     cat <<EOF
-As a repository admin with two-factor authentication and \`gh\` signed in, from a clean, up-to-date \`main\` ([docs/RELEASING.md](https://github.com/$REPO/blob/main/docs/RELEASING.md#releasing), "Releasing"): a dry run first, which changes nothing, then publish.
+As a repository admin with two-factor authentication and \`gh\` signed in, from a clean, up-to-date \`main\` ([docs/RELEASING.md](https://github.com/$REPO/blob/main/docs/RELEASING.md#releasing), "Releasing"): run the E2E workflow on main and wait for it to pass, then a dry run, which changes nothing, then publish.
 
 \`\`\`sh
+gh workflow run e2e.yml --repo $REPO --ref main
 git switch main && git pull --ff-only
 scripts/publish-action.sh $args
 scripts/publish-action.sh --push $args
 \`\`\`
 
-That publishes \`v$NEXT\` but doesn't move the major tag. Then (steps 4 to 6): wait for CI and E2E to pass on main, run the post-publish smoke and wait for it to pass, and only then move the major tag:
+That publishes \`v$NEXT\` but doesn't move the major tag. Then (steps 5 to 7): wait for CI to pass on main, run the post-publish smoke and wait for it to pass, and only then move the major tag:
 
 \`\`\`sh
 gh workflow run e2e.yml --repo $REPO --ref main -f action-ref=v$NEXT

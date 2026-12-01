@@ -79,7 +79,7 @@ url="https://kx-ci-e2e.example.test"
 printf '%s | GITHUB_ACTIONS=%s CI=%s token=%s tty=%s\n' "$*" "${GITHUB_ACTIONS:-}" "${CI:-}" \
   "$([ -n "${KX_TOKEN:-}" ] && echo set || echo unset)" "$([ -t 0 ] && echo yes || echo no)" >>"$FAKE_LOG"
 
-json=false help=false app="" repository="" yes=false image=""
+json=false help=false app="" repository="" yes=false image="" nodeploy=false
 pos=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -92,6 +92,7 @@ while [ $# -gt 0 ]; do
     --image) image="$2"; shift ;;
     --timeout | --since) shift ;;
     --yes | -y) yes=true ;;
+    --no-deploy) nodeploy=true ;;
     *) pos+=("$1") ;;
   esac
   shift
@@ -100,7 +101,9 @@ cmd="${pos[0]:-}"
 sub="${pos[1]:-}"
 
 read_state() { cat "$S/$1" 2>/dev/null || echo "${2:-}"; }
+# replicas is the count saved for the next deploy; live_replicas what runs.
 replicas() { read_state replicas 1; }
+live_replicas() { read_state live_replicas 1; }
 version() { read_state version 0; }
 
 # new_version IMAGE MARKER: a deploy that goes live.
@@ -117,6 +120,7 @@ new_version() {
   echo "$v" >"$S/version"
   printf '%s\n' "$1" >"$S/image"
   printf '%s\n' "$2" >"$S/marker"
+  if [ "${3:-}" != keep-replicas ]; then replicas >"$S/live_replicas"; fi
   printf '%s %s %s\n' "$v" "$1" "$2" >>"$S/history"
   echo "✓ Live      v$v" >&2
 }
@@ -148,7 +152,7 @@ case "$cmd" in
     if [ -n "$exp" ]; then exp="\"$exp\""; else exp=null; fi
     printf '{"orgs":[{"org":"%s","user":"","token_prefix":"kx_fake","expires_at":%s,"ended":false,"default":true,"source":"env"}]}\n' "${FAKE_ORG:-e2e-gi42}" "$exp" ;;
   status)
-    r="$(replicas)"
+    r="$(live_replicas)"
     desired=""
     if [ "$mode" = 1.2 ]; then desired=",\"desired\":$r"; fi
     printf '{"app":"%s","app_id":"app-1","live_version":%s,"url":"%s","replicas":{"ready":%s,"total":%s%s},"deploys_today":{"used":%s,"limit":%s}}\n' \
@@ -223,6 +227,10 @@ case "$cmd" in
       unset)
         grep -vxF -- "${pos[2]}" "$S/env" >"$S/env.new" || true
         mv "$S/env.new" "$S/env"
+        if $nodeploy; then
+          printf '{"app":"%s","unset":["%s"],"saved":true,"deployed":false}\n' "$app" "${pos[2]}"
+          exit 0
+        fi
         new_version "$(read_state image)" "$(read_state marker)"
         printf '{"app":"%s","unset":["%s"],"saved":true,"deployed":true,"version":%s,"url":"%s"}\n' "$app" "${pos[2]}" "$(version)" "$url" ;;
       *)
@@ -236,6 +244,10 @@ case "$cmd" in
   scale)
     [ "$mode" = 1.2 ] || unknown scale
     echo "$sub" >"$S/replicas"
+    if $nodeploy; then
+      printf '{"app":"%s","replicas":%s,"saved":true,"deployed":false}\n' "$app" "$sub"
+      exit 0
+    fi
     new_version "$(read_state image)" "$(read_state marker)"
     if bug scale-stdout; then echo "Scaled."; fi
     echo "$url" ;;
@@ -246,7 +258,7 @@ case "$cmd" in
     [ -n "$line" ] || { echo "There's no earlier version to roll back to." >&2; exit 4; }
     read -r _ image marker <<<"$line"
     echo "Rolling $app back." >&2
-    new_version "$image" "$marker"
+    if bug rollback-keeps-replicas; then new_version "$image" "$marker" keep-replicas; else new_version "$image" "$marker"; fi
     echo "$url" ;;
   logs)
     if ! bug no-logs; then cat "$S/requests" 2>/dev/null || true; fi ;;
@@ -319,14 +331,20 @@ echo "# kx 1.2: every check runs and passes"
 e2e run full
 expect_eq "kx 1.2: the run passes" 0 "$(rc_of full)"
 for line in "PASS version: kx 1.2.0" "PASS token:" "PASS mistyped-command:" "PASS secret-not-echoed:" \
-  "PASS quota:" "PASS deploy-image:" "PASS deploy-image-live:" "PASS no-dockerfile-in-ci:" "PASS generate:" "PASS generate-live:" "PASS deploy:" \
+  "PASS quota:" "PASS no-dockerfile-in-ci:" "PASS generate:" "PASS generate-live:" "PASS deploy:" \
   "PASS version-tag:" "PASS repository:" "PASS deploy-live:" "PASS env-set:" "PASS env-list:" \
   "PASS env-unset:" "PASS scale-2:" "PASS scale-1:" "PASS rollback:" "PASS status:" "PASS logs:"; do
   expect_in "kx 1.2: ${line%%:*}" "$line" "$TMP/full.out"
 done
 expect_not_in "kx 1.2: nothing fails" "FAIL " "$TMP/full.out"
 expect_not_in "kx 1.2: nothing is skipped" "SKIP " "$TMP/full.out"
-expect_in "kx 1.2: the summary counts the checks" "e2e: 22 passed, 0 failed, 0 skipped" "$TMP/full.out"
+expect_in "kx 1.2: the summary counts the checks and the deploys" "e2e: 20 passed, 0 failed, 0 skipped; deploys: 5 this run, 95 of 100 left today in e2e-gi42" "$TMP/full.out"
+expect_eq "kx 1.2: the platform saw 5 deploys" 5 "$(state_of full used)"
+expect_not_in "kx 1.2: no --image deploy once kx wrote a Dockerfile" "--image" "$TMP/full.calls"
+expect_in "kx 1.2: kx env unset only saves" "env unset KX_E2E_VAR --app kx-ci-e2e --no-deploy --json" "$TMP/full.calls"
+expect_in "kx 1.2: kx scale 1 only saves" "scale 1 --app kx-ci-e2e --no-deploy --json" "$TMP/full.calls"
+expect_in "kx 1.2: the rollback applied the saved replica count" "NOTE rollback: the rollback applied the saved 1 replica" "$TMP/full.out"
+expect_eq "kx 1.2: one replica runs at the end" 1 "$(state_of full live_replicas)"
 expect_in "kx 1.2: the version tag is the run's" "0.0.0-e2e.4242.1" "$TMP/full.out"
 expect_not_in "kx 1.2: the token is never printed" "$FAKE_TOKEN" "$TMP/full.out"
 expect_not_in "kx 1.2: the variable's value is never printed by kx" "Set KX_E2E_VAR=" "$TMP/full.out"
@@ -347,7 +365,7 @@ echo "# a pull request run on GitHub: kx must still deploy"
 e2e run pr GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY="$TMP/pr.summary"
 expect_eq "pull request: the run passes (kx runs as a generic CI)" 0 "$(rc_of pr)"
 expect_in "pull request: the job summary has a table" "| PASS | deploy |" "$TMP/pr.summary"
-expect_in "pull request: a skip-free run says so in the summary" "22 passed, 0 failed, 0 skipped" "$TMP/pr.summary"
+expect_in "pull request: a skip-free run says so in the summary" "20 passed, 0 failed, 0 skipped; deploys: 5 this run" "$TMP/pr.summary"
 
 echo "# kx 1.1: kx 1.2's checks are skipped"
 e2e run old FAKE_MODE=1.1 FAKE_VERSION=1.1.1-0.20261129061246-d647595d551b
@@ -362,6 +380,7 @@ for line in "PASS deploy-image:" "PASS deploy:" "PASS deploy-live:" "PASS rollba
   expect_in "kx 1.1: ${line%%:*}" "$line" "$TMP/old.out"
 done
 expect_not_in "kx 1.1: nothing fails" "FAIL " "$TMP/old.out"
+expect_in "kx 1.1: three deploys" "deploys: 3 this run, 97 of 100 left today" "$TMP/old.out"
 expect_eq "kx 1.1: rollback puts the --image deploy back" "<h1>Welcome to nginx!</h1>" "$(state_of old marker)"
 expect_in "kx 1.1: --image deploys the base image" "deploy --app kx-ci-e2e --image nginx/nginx-unprivileged:1.30-alpine --json" "$TMP/old.calls"
 
@@ -382,6 +401,7 @@ e2e run value FAKE_BUG=print-value
 expect_in "a printed variable value fails env-set" "FAIL env-set: kx env set printed the variable's value" "$TMP/value.out"
 expect_eq "after a failed change, the app still ends without the variable (cleanup's job)" "KX_E2E_VAR" "$(state_of value env)"
 expect_in "after a failed change, later changes are skipped" "SKIP scale-2: not run, because env-set failed" "$TMP/value.out"
+expect_in "after a failed change, the deploys it made are still counted" "deploys: 3 this run" "$TMP/value.out"
 
 e2e run typo FAKE_BUG=typo-exit-1
 expect_in "a mistyped command must exit 2" "FAIL mistyped-command: kx deplyo exited 1" "$TMP/typo.out"
@@ -418,9 +438,12 @@ e2e run otherorg KX_ORG=acme-corp
 expect_in "a token for another organization fails" "FAIL token: KX_TOKEN is for e2e-gi42, not acme-corp" "$TMP/otherorg.out"
 
 echo "# deploys left today"
-e2e run quota FAKE_LIMIT=5
+e2e run quota FAKE_LIMIT=4
 expect_eq "too few deploys left fails before deploying" 1 "$(rc_of quota)"
-expect_in "too few deploys left says how many" "FAIL quota: only 5 of 5 deploys are left today in e2e-gi42; this run needs 8" "$TMP/quota.out"
+expect_in "too few deploys left says how many" "FAIL quota: only 4 of 4 deploys are left today in e2e-gi42; this run needs 5" "$TMP/quota.out"
+expect_in "too few deploys left: none made" "deploys: 0 this run" "$TMP/quota.out"
+e2e run quota-ok FAKE_LIMIT=5
+expect_eq "exactly enough deploys left is enough" 0 "$(rc_of quota-ok)"
 expect_eq "too few deploys left deploys nothing" 3 "$(state_of quota version)"
 
 echo "# cleanup"
@@ -431,6 +454,7 @@ e2e cleanup messy-first
 # e2e rebuilds the state, so make it dirty between two runs of cleanup.
 echo KX_E2E_VAR >"$TMP/messy-first.state/env"
 echo 2 >"$TMP/messy-first.state/replicas"
+echo 2 >"$TMP/messy-first.state/live_replicas"
 env -u GITHUB_ACTIONS PATH="$FAKEBIN:$PATH" FAKE_STATE="$TMP/messy-first.state" FAKE_LOG="$TMP/messy.calls" \
   KX_TOKEN="$FAKE_TOKEN" KX_E2E_APP=kx-ci-e2e KX_ORG=e2e-gi42 KX_E2E_RUN=4242.1 KX_E2E_WORK="$TMP/messy.work" \
   KX_E2E_POLL_TRIES=2 KX_E2E_POLL_SECONDS=0 bash "$SCRIPT" cleanup "$FAKEBIN/kx" >"$TMP/messy.out" 2>&1 && rc=0 || rc=$?
@@ -438,6 +462,19 @@ expect_eq "cleanup of a changed app passes" 0 "$rc"
 expect_eq "cleanup removes the e2e variable" "" "$(cat "$TMP/messy-first.state/env")"
 expect_eq "cleanup scales back to one replica" 1 "$(cat "$TMP/messy-first.state/replicas")"
 expect_in "cleanup says what it left" "PASS cleanup: kx-ci-e2e is live at v5" "$TMP/messy.out"
+expect_in "cleanup counts its deploys" "deploys: 2 this run" "$TMP/messy.out"
+
+# A rollback that keeps the live replica count leaves 2 running with 1
+# saved; the cleanup's kx scale 1 deploys that.
+e2e run keeps FAKE_BUG=rollback-keeps-replicas
+expect_eq "a rollback that keeps 2 replicas still passes" 0 "$(rc_of keeps)"
+expect_in "a rollback that keeps 2 replicas says the cleanup scales" "NOTE rollback: kx-ci-e2e runs 2 replicas after the rollback; the cleanup scales it to 1" "$TMP/keeps.out"
+env -u GITHUB_ACTIONS PATH="$FAKEBIN:$PATH" FAKE_STATE="$TMP/keeps.state" FAKE_LOG="$TMP/keeps.calls" \
+  KX_TOKEN="$FAKE_TOKEN" KX_E2E_APP=kx-ci-e2e KX_ORG=e2e-gi42 KX_E2E_RUN=4242.1 KX_E2E_WORK="$TMP/keeps.work" \
+  KX_E2E_POLL_TRIES=2 KX_E2E_POLL_SECONDS=0 bash "$SCRIPT" cleanup "$FAKEBIN/kx" >"$TMP/keeps-cleanup.out" 2>&1 && rc=0 || rc=$?
+expect_eq "then the cleanup passes" 0 "$rc"
+expect_eq "then one replica runs" 1 "$(state_of keeps live_replicas)"
+expect_in "the cleanup says it scaled" "scaled from 2 to 1" "$TMP/keeps-cleanup.out"
 
 echo "# a new app, with nothing deployed before"
 FRESH=yes e2e run fresh FAKE_MODE=1.1 FAKE_VERSION=1.1.0

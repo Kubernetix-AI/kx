@@ -16,6 +16,12 @@
 #   KX_E2E_BASE_IMAGE   the image the test sites are built on, also deployed as
 #                       it is (its page says "Welcome to nginx")
 #
+# A run deploys 5 times with kx 1.2 (the written Dockerfile, the build,
+# kx env set, kx scale 2 and kx rollback; kx env unset and kx scale 1 only
+# save, and the rollback applies them), or 3 times with an older kx (an
+# image, the build and kx rollback). It counts its deploys and says how many
+# are left today.
+#
 # Every check prints one line, "PASS name: what happened", "FAIL name: ..." or
 # "SKIP name: why". kx 1.2 added kx env, kx scale, version tags, --repository
 # and writing a Dockerfile: a kx older than 1.2 skips those checks (a notice
@@ -39,6 +45,8 @@ PROMPT="Create one now?"
 PASSED=0
 FAILED=0
 SKIPPED=0
+DEPLOYS=0
+LEFT_TODAY=""
 BROKEN=""
 ROWS=()
 
@@ -111,6 +119,9 @@ can_change() {
 }
 
 contains() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
+
+# deployed: one more kx command that starts a deploy was run.
+deployed() { DEPLOYS=$((DEPLOYS + 1)); }
 
 # clean TEXT: TEXT without terminal colours and carriage returns.
 clean() { printf '%s' "$1" | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\r//g'; }
@@ -307,6 +318,7 @@ setup() {
   APP_URL=""
   GENERATED=no
   ROLLED_BACK=no
+  SAVED_ONE=no
   ROLLED_FROM=0
   BASE_PAGE="Welcome to nginx"
   BUILD_MARK="$MARK build"
@@ -400,12 +412,12 @@ check_quota() {
     return
   fi
   APP_URL="$(json '.url // empty')"
+  # The first site (written Dockerfile, or else an image), the build and
+  # the rollback; kx env set and kx scale 2 deploy once each.
   local live used limit needed=3
   live="$(json '.live_version // 0')"
-  [ "$HAS_ENV" = yes ] && needed=$((needed + 2))
-  [ "$HAS_SCALE" = yes ] && needed=$((needed + 2))
-  # Writing a Dockerfile came with kx 1.2's other features.
-  { [ "$HAS_ENV" = yes ] || version_at_least "$KX_VERSION" "$FEATURES_SINCE"; } && needed=$((needed + 1))
+  [ "$HAS_ENV" = yes ] && needed=$((needed + 1))
+  [ "$HAS_SCALE" = yes ] && needed=$((needed + 1))
   used="$(json '.deploys_today.used // 0')"
   limit="$(json '.deploys_today.limit // 0')"
   if [ "$limit" -gt 0 ] && [ $((limit - used)) -lt "$needed" ]; then
@@ -419,12 +431,15 @@ check_quota() {
   fi
 }
 
-# check_deploy_image: deploy an image that's already pushed (the image the
-# test sites are built on), so that this run always has an earlier image to
-# roll back to, even on a new app.
+# check_deploy_image: when kx didn't write and deploy a Dockerfile, deploy
+# an image that's already pushed (the image the test sites are built on), so
+# that this run always has an earlier image to roll back to, even on a new
+# app.
 check_deploy_image() {
+  [ "$GENERATED" = no ] || return 0
   can_change deploy-image || return
   HERE="$WORK"
+  deployed
   kx_ci deploy-image deploy --app "$APP" --image "$BASE_IMAGE" --json --timeout "$TIMEOUT"
   if [ "$RC" -ne 0 ]; then
     fail_change deploy-image "kx deploy --image $BASE_IMAGE exited $RC: $(first_line "$ERR")"
@@ -466,6 +481,7 @@ check_generate() {
     feature generate "offer to write a Dockerfile" no
     return
   fi
+  deployed
   if [ "$RC" -ne 0 ]; then
     fail_change generate "kx deploy on a terminal, in a folder without a Dockerfile, exited $RC: $(last_line "$OUT")"
     return
@@ -495,6 +511,7 @@ check_deploy() {
     repo="$REPOSITORY"
   fi
   HERE="$BUILD"
+  deployed
   kx_ci deploy "${args[@]}"
   if [ "$RC" -ne 0 ]; then
     fail_change deploy "kx deploy exited $RC: $(first_line "$ERR")"
@@ -535,6 +552,7 @@ check_env() {
   local value
   value="e2e-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
   can_change env-set || return
+  deployed
   kx_ci env-set env set "$E2E_VAR=$value" --app "$APP" --json --timeout "$TIMEOUT"
   if contains "$OUT$ERR" "$value"; then
     fail_change env-set "kx env set printed the variable's value"
@@ -552,10 +570,11 @@ check_env() {
   else
     fail env-list "kx env list --json exited $RC; want $E2E_VAR among the names, values_hidden true and no value"
   fi
+  # Only saved: kx scale 2's deploy applies it.
   can_change env-unset || return
-  kx_ci env-unset env unset "$E2E_VAR" --app "$APP" --json --timeout "$TIMEOUT"
-  if [ "$RC" -ne 0 ] || [ "$(json .saved)" != true ] || [ "$(json .deployed)" != true ]; then
-    fail_change env-unset "kx env unset $E2E_VAR exited $RC (saved: $(json .saved), deployed: $(json .deployed)): $(first_line "$ERR")"
+  kx_ci env-unset env unset "$E2E_VAR" --app "$APP" --no-deploy --json
+  if [ "$RC" -ne 0 ] || [ "$(json .saved)" != true ] || [ "$(json .deployed)" != false ]; then
+    fail_change env-unset "kx env unset $E2E_VAR --no-deploy exited $RC (saved: $(json .saved), deployed: $(json .deployed)): $(first_line "$ERR")"
     return
   fi
   kx_ci env-list-after env list --app "$APP" --json
@@ -563,7 +582,7 @@ check_env() {
     fail_change env-unset "after kx env unset, kx env list --json exited $RC and still names $E2E_VAR"
     return
   fi
-  pass env-unset "kx env unset $E2E_VAR removed it and deployed"
+  pass env-unset "kx env unset $E2E_VAR --no-deploy removed it without deploying; the next deploy applies it"
 }
 
 # replicas: sets REPLICAS to the replicas kx status says the app runs (or
@@ -576,31 +595,40 @@ replicas() {
 check_scale() {
   feature scale "kx scale" "$HAS_SCALE" || return
   HERE="$WORK"
-  local n i got
-  for n in 2 1; do
-    can_change "scale-$n" || return
-    kx_ci "scale-$n" scale "$n" --app "$APP" --timeout "$TIMEOUT"
-    if [ "$RC" -ne 0 ]; then
-      fail_change "scale-$n" "kx scale $n exited $RC: $(first_line "$ERR")"
-      return
-    fi
-    if [ "$OUT" != "$APP_URL" ]; then
-      fail_change "scale-$n" "standard output should be only the URL $APP_URL; it was: $(printf '%s' "$OUT" | tr '\n' ' ')"
-      return
-    fi
-    got=""
-    for ((i = 1; i <= POLL_TRIES; i++)); do
-      replicas
-      got="$REPLICAS"
-      [ "$got" = "$n" ] && break
-      [ "$i" -lt "$POLL_TRIES" ] && sleep "$POLL_SECONDS"
-    done
-    if [ "$got" != "$n" ]; then
-      fail_change "scale-$n" "after kx scale $n, kx status --json says ${got:-no} replicas"
-      return
-    fi
-    pass "scale-$n" "kx scale $n deployed, printed only the URL, and kx status says $APP runs $n"
+  local i got
+  can_change scale-2 || return
+  deployed
+  kx_ci scale-2 scale 2 --app "$APP" --timeout "$TIMEOUT"
+  if [ "$RC" -ne 0 ]; then
+    fail_change scale-2 "kx scale 2 exited $RC: $(first_line "$ERR")"
+    return
+  fi
+  if [ "$OUT" != "$APP_URL" ]; then
+    fail_change scale-2 "standard output should be only the URL $APP_URL; it was: $(printf '%s' "$OUT" | tr '\n' ' ')"
+    return
+  fi
+  got=""
+  for ((i = 1; i <= POLL_TRIES; i++)); do
+    replicas
+    got="$REPLICAS"
+    [ "$got" = 2 ] && break
+    [ "$i" -lt "$POLL_TRIES" ] && sleep "$POLL_SECONDS"
   done
+  if [ "$got" != 2 ]; then
+    fail_change scale-2 "after kx scale 2, kx status --json says ${got:-no} replicas"
+    return
+  fi
+  pass scale-2 "kx scale 2 deployed, printed only the URL, and kx status says $APP runs 2"
+
+  # Only saved: kx rollback's deploy applies it (or else the cleanup).
+  can_change scale-1 || return
+  kx_ci scale-1 scale 1 --app "$APP" --no-deploy --json
+  if [ "$RC" -ne 0 ] || [ "$(json .saved)" != true ] || [ "$(json .deployed)" != false ] || [ "$(json .replicas)" != 1 ]; then
+    fail_change scale-1 "kx scale 1 --no-deploy exited $RC (saved: $(json .saved), deployed: $(json .deployed), replicas: $(json .replicas)): $(first_line "$ERR")"
+    return
+  fi
+  SAVED_ONE=yes
+  pass scale-1 "kx scale 1 --no-deploy saved 1 replica without deploying"
 }
 
 check_rollback() {
@@ -608,6 +636,7 @@ check_rollback() {
   HERE="$WORK"
   kx_ci status-before-rollback status --app "$APP" --json
   ROLLED_FROM="$(json '.live_version // 0')"
+  deployed
   kx_ci rollback rollback --yes --app "$APP"
   if [ "$RC" -ne 0 ]; then
     fail_change rollback "kx rollback --yes exited $RC: $(first_line "$ERR")"
@@ -626,6 +655,15 @@ check_rollback() {
     pass rollback "kx rollback --yes put $what back as a new version, and printed only the URL"
   else
     fail_change rollback "after kx rollback, $APP_URL answered $CODE without $what (\"$want\")"
+    return
+  fi
+  if [ "$SAVED_ONE" = yes ]; then
+    replicas
+    if [ "$REPLICAS" = 1 ]; then
+      echo "NOTE rollback: the rollback applied the saved 1 replica"
+    else
+      echo "NOTE rollback: $APP runs ${REPLICAS:-an unknown number of} replicas after the rollback; the cleanup scales it to 1"
+    fi
   fi
 }
 
@@ -634,6 +672,9 @@ check_status() {
   kx_ci status status --app "$APP" --json
   local live
   live="$(json '.live_version // 0')"
+  if [ "$(json '.deploys_today.limit // 0')" -gt 0 ] 2>/dev/null; then
+    LEFT_TODAY="$(($(json .deploys_today.limit) - $(json .deploys_today.used))) of $(json .deploys_today.limit)"
+  fi
   # After a rollback, the version it made is live.
   local after=0
   [ "$ROLLED_BACK" = yes ] && after="$ROLLED_FROM"
@@ -668,11 +709,12 @@ check_logs() {
 }
 
 finish() {
-  printf '\ne2e: %d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
+  local deploys="deploys: $DEPLOYS this run${LEFT_TODAY:+, $LEFT_TODAY left today in ${ORG:-the organization}}"
+  printf '\ne2e: %d passed, %d failed, %d skipped; %s\n' "$PASSED" "$FAILED" "$SKIPPED" "$deploys"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
       printf '### kx e2e: %s\n\n' "$1"
-      printf '%d passed, %d failed, %d skipped.\n\n| Result | Check | What happened |\n|---|---|---|\n' "$PASSED" "$FAILED" "$SKIPPED"
+      printf '%d passed, %d failed, %d skipped; %s.\n\n| Result | Check | What happened |\n|---|---|---|\n' "$PASSED" "$FAILED" "$SKIPPED" "$deploys"
       printf '%s\n' "${ROWS[@]}"
     } >>"$GITHUB_STEP_SUMMARY"
   fi
@@ -687,9 +729,9 @@ run() {
     check_mistyped_command
     check_secret
     check_quota
-    check_deploy_image
     check_no_dockerfile_in_ci
     check_generate
+    check_deploy_image
     check_deploy
     check_env
     check_scale
@@ -711,6 +753,7 @@ cleanup() {
     if [ "$RC" -ne 0 ]; then
       fail cleanup-env "kx env list exited $RC: $(first_line "$ERR")"
     elif [ "$(jq -r --arg n "$E2E_VAR" 'any(.names[]; . == $n)' <<<"$OUT" 2>/dev/null)" = true ]; then
+      deployed
       kx_ci cleanup-unset env unset "$E2E_VAR" --app "$APP" --timeout "$TIMEOUT"
       if [ "$RC" -eq 0 ]; then changed+="removed $E2E_VAR; "; else fail cleanup-env "kx env unset $E2E_VAR exited $RC: $(first_line "$ERR")"; fi
     fi
@@ -722,6 +765,7 @@ cleanup() {
     if [ "$RC" -ne 0 ]; then
       fail cleanup-scale "kx status exited $RC: $(first_line "$ERR")"
     elif [ -n "$n" ] && [ "$n" != 1 ]; then
+      deployed
       kx_ci cleanup-scale scale 1 --app "$APP" --timeout "$TIMEOUT"
       if [ "$RC" -eq 0 ]; then changed+="scaled from $n to 1; "; else fail cleanup-scale "kx scale 1 exited $RC: $(first_line "$ERR")"; fi
     fi
@@ -729,6 +773,9 @@ cleanup() {
   kx_ci cleanup-status status --app "$APP" --json
   local live
   live="$(json '.live_version // 0')"
+  if [ "$(json '.deploys_today.limit // 0')" -gt 0 ] 2>/dev/null; then
+    LEFT_TODAY="$(($(json .deploys_today.limit) - $(json .deploys_today.used))) of $(json .deploys_today.limit)"
+  fi
   if [ "$RC" -eq 0 ] && [ "$live" -gt 0 ] 2>/dev/null; then
     pass cleanup "$APP is live at v$live ($(json '.url // "no URL"')), ${changed:-nothing needed changing}"
   else

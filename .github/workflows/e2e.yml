@@ -6,17 +6,18 @@
 # reads status and logs, then leaves the app live with one replica and
 # without its variable. See docs/RELEASING.md, "The e2e gate".
 #
-# It runs on pushes to main, on pull requests from this repository's own
-# branches (forks get no secrets), by hand, and from the release workflow,
-# which publishes nothing unless this passes on the tagged commit. By hand,
-# "ref" builds kx from another branch, tag or commit, checked with this
-# run's own scripts/e2e.sh.
+# It runs on pull requests from this repository's own branches (forks get no
+# secrets) that aren't drafts, by hand, and from the release workflow, which
+# publishes nothing unless this passes on the tagged commit. Not on pushes to
+# main: the release checks the commit it releases, and the organization
+# allows 50 deploys a day (a run makes 5, or 3 with a kx older than 1.2). By
+# hand, "ref" builds kx from another branch, tag or commit, checked with
+# this run's own scripts/e2e.sh.
 name: E2E
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
       ref:
@@ -40,7 +41,8 @@ jobs:
     name: kx against Kubernetix
     if: >-
       github.repository == 'Kubernetix-AI/kx' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
