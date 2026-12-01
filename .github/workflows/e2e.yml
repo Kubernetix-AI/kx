@@ -8,7 +8,9 @@
 #
 # It runs on pushes to main, on pull requests from this repository's own
 # branches (forks get no secrets), by hand, and from the release workflow,
-# which publishes nothing unless this passes on the tagged commit.
+# which publishes nothing unless this passes on the tagged commit. By hand,
+# "ref" builds kx from another branch, tag or commit, checked with this
+# run's own scripts/e2e.sh.
 name: E2E
 
 on:
@@ -16,6 +18,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Build kx from this branch, tag or commit (default the run's own commit). The checks are the run's own.
+        required: false
+        default: ""
   workflow_call:
     inputs:
       ref:
@@ -38,10 +45,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    # The app is shared, so one e2e run at a time. A running e2e is never
-    # cancelled, but GitHub keeps only one waiting: a newer one cancels it
-    # (re-run it). Kubernetix-AI/deploy's e2e uses the same group name, but
-    # GitHub keeps groups per repository, so the two can still overlap.
+    # The app is shared by this repository's runs, so one e2e run at a time.
+    # A running e2e is never cancelled, but GitHub keeps only one waiting: a
+    # newer one cancels it (re-run it). Kubernetix-AI/deploy's e2e uses the
+    # same group name but its own app (groups are per repository).
     concurrency:
       group: kx-e2e-platform
       cancel-in-progress: false
@@ -67,22 +74,31 @@ jobs:
             exit 1
           fi
 
+      # The checks: this run's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.settings.outputs.run == 'true'
+        with:
+          persist-credentials: false
+
+      # The kx under test: the ref asked for, or the same commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.settings.outputs.run == 'true'
         with:
           ref: ${{ inputs.ref }}
+          path: .e2e/kx-src
           fetch-depth: 0 # the tags, so go build stamps kx with its version
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.settings.outputs.run == 'true'
         with:
-          go-version-file: go.mod
+          go-version-file: .e2e/kx-src/go.mod
           cache: false
 
-      - name: Build kx from this commit
+      - name: Build the kx under test
         id: build
         if: steps.settings.outputs.run == 'true'
+        working-directory: .e2e/kx-src
         run: |
           go build -trimpath -o "$RUNNER_TEMP/kx-e2e/kx" .
           "$RUNNER_TEMP/kx-e2e/kx" version

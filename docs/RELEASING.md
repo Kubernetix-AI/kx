@@ -97,12 +97,13 @@ The [E2E workflow](../.github/workflows/e2e.yml) builds kx from the commit under
 [`scripts/e2e.sh`](../scripts/e2e.sh) against the real Kubernetix
 (`https://platform.kubernetix.ai`). It runs by itself on every push to `main`, on pull requests
 from this repository's own branches, and in the release workflow, on the tagged commit, before
-anything is built. To run it by hand: `gh workflow run e2e.yml --repo Kubernetix-AI/kx --ref <branch>`.
+anything is built. To run it by hand: `gh workflow run e2e.yml --repo Kubernetix-AI/kx --ref <branch>`
+(add `-f ref=<branch, tag or commit>` to check the kx built from another ref with these checks).
 
 It uses the app `kx-ci-e2e` in the organization `e2e-gi42`, which already exists (API tokens
 can't create or delete apps, so the e2e never does), and checks, with exit codes and output:
 
-- `kx version`, and `kx whoami` with the token (see [The e2e token](#the-e2e-token));
+- `kx version`, and `kx whoami` with the token (see [The e2e tokens](#the-e2e-tokens));
 - a mistyped command exits 2 and suggests the right one; `kx env API_KEY=s3cr3t` exits 2 and
   never prints `s3cr3t`, also with `--json`;
 - `kx deploy --image` of the image the test sites are built on (`nginx/nginx-unprivileged`), so
@@ -125,14 +126,14 @@ env`, `kx scale`, version tags, `--repository`, writing a Dockerfile) are skippe
 for a kx older than 1.2, and fail for a kx 1.2 or newer that lacks them. Whatever happened, the
 last step leaves the app live, with one replica and without the e2e variable.
 
-- **One run at a time.** The app is shared, so e2e runs wait for each other (concurrency group
-  `kx-e2e-platform`). GitHub keeps only one run waiting and cancels an older waiting one: re-run
-  a run (or a release's e2e job) that shows as cancelled. The Action's e2e in
-  Kubernetix-AI/deploy uses the same group name, but GitHub keeps groups per repository, so a
-  kx run and an Action run can overlap on the app and one of them can fail; re-run it.
-- **Deploys per day.** A run deploys up to 8 times (3 with a kx older than 1.2), and an Action
-  e2e run twice. Before deploying, the run checks `kx status` for the organization's deploys
-  left today and fails at once, saying so, when too few are left.
+- **One run at a time.** This repository's e2e runs share the app, so they wait for each other
+  (concurrency group `kx-e2e-platform`). GitHub keeps only one run waiting and cancels an older
+  waiting one: re-run a run (or a release's e2e job) that shows as cancelled. The Action's e2e
+  in Kubernetix-AI/deploy deploys an app of its own, `kx-ci-e2e-action`.
+- **Deploys per day.** Both apps are in `e2e-gi42`, whose plan allows 50 deploys a day. A kx
+  run deploys up to 8 times (3 with a kx older than 1.2), and an Action e2e twice. Before
+  deploying, the run checks `kx status` for the deploys left today and fails at once, saying
+  so, when too few are left.
 - **Forks and Dependabot.** Pull requests from forks don't run it, since they get no secrets.
   Dependabot's pull requests get no Actions secrets either: their run says so in a notice and
   passes, and the push to `main` after the merge runs the e2e.
@@ -141,37 +142,36 @@ last step leaves the app live, with one replica and without the e2e variable.
   failed e2e stops the release before anything is built: re-run the failed jobs, or tag the
   next patch once the fix is on `main`.
 
-### The e2e token
+### The e2e tokens
 
-Both repositories (Kubernetix-AI/kx and Kubernetix-AI/deploy) have the repository secret
-`KX_E2E_TOKEN` and the variables `KX_E2E_APP` (`kx-ci-e2e`) and `KX_E2E_ORG` (`e2e-gi42`). The
-token is an API token limited to the app `kx-ci-e2e`, with Deploy, Read, Push images and
-Configure. The one in use expires on 27 February 2027; the e2e's `token` line shows the date.
+Each repository has its own e2e app and token, all in the organization `e2e-gi42`:
 
-From 14 days before the token expires, every e2e run shows a warning, "KX_TOKEN expires on
-...", and once it has expired every run fails, releases included. Only a person can make a
-token (API tokens can't), so CI never rotates it. To rotate it, someone who can manage
-`e2e-gi42`'s tokens:
+| Repository | Variables | Secret `KX_E2E_TOKEN` |
+|---|---|---|
+| Kubernetix-AI/kx | `KX_E2E_APP=kx-ci-e2e`, `KX_E2E_ORG=e2e-gi42` | an API token limited to `kx-ci-e2e`, with Deploy, Read, Push images and Configure; it expires on 27 February 2027 |
+| Kubernetix-AI/deploy | `KX_E2E_APP=kx-ci-e2e-action`, `KX_E2E_ORG=e2e-gi42` | an API token limited to `kx-ci-e2e-action`, with Deploy, Read and Push images |
 
-1. In the dashboard, opens **Settings → API tokens**, creates a token limited to the app
-   `kx-ci-e2e` with Deploy, Read, Push images and Configure, and copies it.
-2. Saves it in both repositories, pasting it at the prompt so it never reaches the command line
-   or the shell history:
+Each e2e run shows its token's end date. From 14 days before, it adds a warning, "KX_TOKEN
+expires on ..."; once the token has expired, kx's runs fail, releases included, and so do the
+Action's. Only a person can make a token (API tokens can't), so CI never rotates one. To rotate
+a repository's token, someone who can manage `e2e-gi42`'s tokens:
+
+1. In the dashboard, opens **Settings → API tokens**, creates a token limited to that
+   repository's app, with the permissions in the table, and copies it.
+2. Saves it in that repository, pasting it at the prompt so it never reaches the command line or
+   the shell history:
 
    ```sh
-   gh secret set KX_E2E_TOKEN --repo Kubernetix-AI/kx
-   gh secret set KX_E2E_TOKEN --repo Kubernetix-AI/deploy
+   gh secret set KX_E2E_TOKEN --repo Kubernetix-AI/kx       # or Kubernetix-AI/deploy
    ```
 
-3. Runs the E2E workflow in both repositories; in kx's run, the `token` line shows the new
-   date:
+3. Runs the repository's E2E workflow, and checks the new end date in its log:
 
    ```sh
    gh workflow run e2e.yml --repo Kubernetix-AI/kx --ref main
-   gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main
    ```
 
-4. Revokes the old token in the dashboard, and updates the date above.
+4. Revokes the old token in the dashboard, and updates the table above.
 
 ## Release checklist
 

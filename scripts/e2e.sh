@@ -358,11 +358,11 @@ check_token() {
     return
   fi
   if [ "$ended" = true ] || [ "$days" -lt 0 ]; then
-    fail_change token "KX_TOKEN expired on ${expires%%T*}. A person must make a new one in the dashboard and save it as the KX_E2E_TOKEN secret (docs/RELEASING.md, \"The e2e token\")."
+    fail_change token "KX_TOKEN expired on ${expires%%T*}. A person must make a new one in the dashboard and save it as the KX_E2E_TOKEN secret (docs/RELEASING.md, \"The e2e tokens\")."
     return
   fi
   if [ "$days" -lt "$WARN_DAYS" ]; then
-    warn token "KX_TOKEN expires on ${expires%%T*}, in $days days. A person must make a new one in the dashboard and save it as the KX_E2E_TOKEN secret (docs/RELEASING.md, \"The e2e token\")."
+    warn token "KX_TOKEN expires on ${expires%%T*}, in $days days. A person must make a new one in the dashboard and save it as the KX_E2E_TOKEN secret (docs/RELEASING.md, \"The e2e tokens\")."
   fi
   pass token "KX_TOKEN works for $org and expires on ${expires%%T*}, in $days days"
 }
