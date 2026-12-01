@@ -13,7 +13,8 @@
 #                       GITHUB_RUN_ID.GITHUB_RUN_ATTEMPT, else the time)
 #   KX_E2E_WORK         a folder for the run's files (default: a new temporary one)
 #   KX_E2E_TIMEOUT      how long each deploy may take (default: 8m)
-#   KX_E2E_BASE_IMAGE   the image the test sites are built on
+#   KX_E2E_BASE_IMAGE   the image the test sites are built on, also deployed as
+#                       it is (its page says "Welcome to nginx")
 #
 # Every check prints one line, "PASS name: what happened", "FAIL name: ..." or
 # "SKIP name: why". kx 1.2 added kx env, kx scale, version tags, --repository
@@ -305,6 +306,9 @@ setup() {
   ORG="${KX_ORG:-}"
   APP_URL=""
   GENERATED=no
+  ROLLED_BACK=no
+  ROLLED_FROM=0
+  BASE_PAGE="Welcome to nginx"
   BUILD_MARK="$MARK build"
   GEN_MARK="$MARK generated"
   KX_VERSION=unknown
@@ -396,7 +400,7 @@ check_quota() {
     return
   fi
   APP_URL="$(json '.url // empty')"
-  local live used limit needed=2
+  local live used limit needed=3
   live="$(json '.live_version // 0')"
   [ "$HAS_ENV" = yes ] && needed=$((needed + 2))
   [ "$HAS_SCALE" = yes ] && needed=$((needed + 2))
@@ -413,6 +417,28 @@ check_quota() {
   else
     pass quota "$APP is live at v$live, with no daily deploy limit"
   fi
+}
+
+# check_deploy_image: deploy an image that's already pushed (the image the
+# test sites are built on), so that this run always has an earlier image to
+# roll back to, even on a new app.
+check_deploy_image() {
+  can_change deploy-image || return
+  HERE="$WORK"
+  kx_ci deploy-image deploy --app "$APP" --image "$BASE_IMAGE" --json --timeout "$TIMEOUT"
+  if [ "$RC" -ne 0 ]; then
+    fail_change deploy-image "kx deploy --image $BASE_IMAGE exited $RC: $(first_line "$ERR")"
+    return
+  fi
+  local version
+  version="$(json '.version // 0')"
+  APP_URL="$(json '.url // empty')"
+  if [ "$(json .image)" != "$BASE_IMAGE" ] || ! [ "$version" -gt 0 ] 2>/dev/null || [[ "$APP_URL" != https://* ]]; then
+    fail_change deploy-image "kx deploy --image --json printed image $(json .image), version $version and URL $APP_URL; want $BASE_IMAGE, a version and an https URL"
+    return
+  fi
+  pass deploy-image "kx deploy --image $BASE_IMAGE deployed v$version without building"
+  live deploy-image-live "$BASE_PAGE"
 }
 
 check_no_dockerfile_in_ci() {
@@ -591,16 +617,15 @@ check_rollback() {
     fail_change rollback "standard output should be only the URL $APP_URL; it was: $(printf '%s' "$OUT" | tr '\n' ' ')"
     return
   fi
-  if [ "$GENERATED" = yes ]; then
-    if serves "$APP_URL" "$GEN_MARK"; then
-      pass rollback "kx rollback --yes put the generated site back as a new version, and printed only the URL"
-    else
-      fail_change rollback "after kx rollback, $APP_URL answered $CODE without the generated site this run deployed before"
-    fi
-  elif serves "$APP_URL" "$BUILD_MARK" absent; then
-    pass rollback "kx rollback --yes put the version before this run's build back, and printed only the URL"
+  # The newest earlier version with another image: the site kx wrote a
+  # Dockerfile for, or else the image deployed with --image.
+  local want="$BASE_PAGE" what="the image deployed with --image"
+  if [ "$GENERATED" = yes ]; then want="$GEN_MARK" what="the site kx wrote a Dockerfile for"; fi
+  if serves "$APP_URL" "$want"; then
+    ROLLED_BACK=yes
+    pass rollback "kx rollback --yes put $what back as a new version, and printed only the URL"
   else
-    fail_change rollback "after kx rollback, $APP_URL answered $CODE and still serves this run's build"
+    fail_change rollback "after kx rollback, $APP_URL answered $CODE without $what (\"$want\")"
   fi
 }
 
@@ -609,10 +634,13 @@ check_status() {
   kx_ci status status --app "$APP" --json
   local live
   live="$(json '.live_version // 0')"
-  if [ "$RC" -eq 0 ] && [ "$(json .app)" = "$APP" ] && [ "$live" -gt "${ROLLED_FROM:-0}" ] 2>/dev/null && [ "$(json .url)" = "$APP_URL" ]; then
+  # After a rollback, the version it made is live.
+  local after=0
+  [ "$ROLLED_BACK" = yes ] && after="$ROLLED_FROM"
+  if [ "$RC" -eq 0 ] && [ "$(json .app)" = "$APP" ] && [ "$live" -gt "$after" ] 2>/dev/null && [ "$(json .url)" = "$APP_URL" ]; then
     pass status "kx status --json: $APP is live at v$live, $APP_URL"
   else
-    fail status "kx status --json exited $RC: app $(json .app), live v$live (want newer than v${ROLLED_FROM:-0}), URL $(json .url) (want $APP_URL)"
+    fail status "kx status --json exited $RC: app $(json .app), live v$live (want newer than v$after), URL $(json .url) (want $APP_URL)"
   fi
 }
 
@@ -659,6 +687,7 @@ run() {
     check_mistyped_command
     check_secret
     check_quota
+    check_deploy_image
     check_no_dockerfile_in_ci
     check_generate
     check_deploy

@@ -105,6 +105,8 @@ can't create or delete apps, so the e2e never does), and checks, with exit codes
 - `kx version`, and `kx whoami` with the token (see [The e2e token](#the-e2e-token));
 - a mistyped command exits 2 and suggests the right one; `kx env API_KEY=s3cr3t` exits 2 and
   never prints `s3cr3t`, also with `--json`;
+- `kx deploy --image` of the image the test sites are built on (`nginx/nginx-unprivileged`), so
+  that even an app with nothing deployed before has an earlier image for `kx rollback`;
 - `kx deploy` in CI in a folder without a Dockerfile exits 2 without asking, and, on a terminal
   outside CI (a pseudo-terminal), offers to write one for a static `index.html`, writes it and
   deploys it (kx writes a Dockerfile only where a person sees it: there is no option for CI);
@@ -128,6 +130,9 @@ last step leaves the app live, with one replica and without the e2e variable.
   a run (or a release's e2e job) that shows as cancelled. The Action's e2e in
   Kubernetix-AI/deploy uses the same group name, but GitHub keeps groups per repository, so a
   kx run and an Action run can overlap on the app and one of them can fail; re-run it.
+- **Deploys per day.** A run deploys up to 8 times (3 with a kx older than 1.2), and an Action
+  e2e run twice. Before deploying, the run checks `kx status` for the organization's deploys
+  left today and fails at once, saying so, when too few are left.
 - **Forks and Dependabot.** Pull requests from forks don't run it, since they get no secrets.
   Dependabot's pull requests get no Actions secrets either: their run says so in a notice and
   passes, and the push to `main` after the merge runs the e2e.

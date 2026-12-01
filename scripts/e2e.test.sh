@@ -79,7 +79,7 @@ url="https://kx-ci-e2e.example.test"
 printf '%s | GITHUB_ACTIONS=%s CI=%s token=%s tty=%s\n' "$*" "${GITHUB_ACTIONS:-}" "${CI:-}" \
   "$([ -n "${KX_TOKEN:-}" ] && echo set || echo unset)" "$([ -t 0 ] && echo yes || echo no)" >>"$FAKE_LOG"
 
-json=false help=false app="" repository="" yes=false
+json=false help=false app="" repository="" yes=false image=""
 pos=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -89,6 +89,7 @@ while [ $# -gt 0 ]; do
     --repository)
       if [ "$mode" = 1.1 ]; then echo "kx deploy doesn't have a --repository option." >&2; exit 2; fi
       repository="$2"; shift ;;
+    --image) image="$2"; shift ;;
     --timeout | --since) shift ;;
     --yes | -y) yes=true ;;
     *) pos+=("$1") ;;
@@ -159,6 +160,16 @@ case "$cmd" in
     fi
     ci=false
     if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then ci=true; fi
+    if [ -n "$image" ]; then
+      new_version "$image" "<h1>Welcome to nginx!</h1>"
+      if $json; then
+        printf '{"app":"%s","app_id":"app-1","org":"e2e-gi42","url":"%s","deployment_id":"dep-%s","version":%s,"status":"ready","image":"%s","created_app":false}\n' \
+          "$app" "$url" "$(version)" "$(version)" "$image"
+      else
+        echo "$url"
+      fi
+      exit 0
+    fi
     if [ ! -f Dockerfile ]; then
       if [ "$mode" = 1.2 ] && ! $ci && [ -t 0 ] && [ -t 2 ] && ! bug no-offer; then
         printf 'This folder has no Dockerfile.\nThis looks like a static site. Create one now? [Y/n] ' >&2
@@ -274,18 +285,25 @@ chmod 0755 "$FAKEBIN/kx" "$FAKEBIN/curl"
 
 FAKE_TOKEN="kx_FakeE2eToken0123456789abcdef"
 
-# e2e MODE NAME [VAR=VALUE...]: run scripts/e2e.sh MODE against a fresh fake
-# app with a live v3; its output goes to $TMP/NAME.out and its exit code to
-# $TMP/NAME.rc.
+# e2e MODE NAME [VAR=VALUE...]: run scripts/e2e.sh MODE against a fake app
+# with a live v3 (with FRESH=yes: an app never deployed); its output goes to
+# $TMP/NAME.out and its exit code to $TMP/NAME.rc.
 e2e() {
   local mode="$1" name="$2"
   shift 2
   local state="$TMP/$name.state"
   mkdir -p "$state"
-  echo 3 >"$state/version"
-  echo "registry.kubernetix.ai/e2e-gi42/kx-ci-e2e@sha256:base" >"$state/image"
-  echo "Welcome to nginx" >"$state/marker"
-  echo "3 registry.kubernetix.ai/e2e-gi42/kx-ci-e2e@sha256:base Welcome to nginx" >"$state/history"
+  if [ "${FRESH:-}" = yes ]; then
+    echo 0 >"$state/version"
+    : >"$state/image"
+    : >"$state/marker"
+    : >"$state/history"
+  else
+    echo 3 >"$state/version"
+    echo "registry.kubernetix.ai/e2e-gi42/kx-ci-e2e@sha256:base" >"$state/image"
+    echo "Welcome to nginx" >"$state/marker"
+    echo "3 registry.kubernetix.ai/e2e-gi42/kx-ci-e2e@sha256:base Welcome to nginx" >"$state/history"
+  fi
   : >"$state/env"
   local rc=0
   env -u GITHUB_ACTIONS -u GITHUB_STEP_SUMMARY PATH="$FAKEBIN:$PATH" FAKE_STATE="$state" FAKE_LOG="$TMP/$name.calls" \
@@ -301,14 +319,14 @@ echo "# kx 1.2: every check runs and passes"
 e2e run full
 expect_eq "kx 1.2: the run passes" 0 "$(rc_of full)"
 for line in "PASS version: kx 1.2.0" "PASS token:" "PASS mistyped-command:" "PASS secret-not-echoed:" \
-  "PASS quota:" "PASS no-dockerfile-in-ci:" "PASS generate:" "PASS generate-live:" "PASS deploy:" \
+  "PASS quota:" "PASS deploy-image:" "PASS deploy-image-live:" "PASS no-dockerfile-in-ci:" "PASS generate:" "PASS generate-live:" "PASS deploy:" \
   "PASS version-tag:" "PASS repository:" "PASS deploy-live:" "PASS env-set:" "PASS env-list:" \
   "PASS env-unset:" "PASS scale-2:" "PASS scale-1:" "PASS rollback:" "PASS status:" "PASS logs:"; do
   expect_in "kx 1.2: ${line%%:*}" "$line" "$TMP/full.out"
 done
 expect_not_in "kx 1.2: nothing fails" "FAIL " "$TMP/full.out"
 expect_not_in "kx 1.2: nothing is skipped" "SKIP " "$TMP/full.out"
-expect_in "kx 1.2: the summary counts the checks" "e2e: 20 passed, 0 failed, 0 skipped" "$TMP/full.out"
+expect_in "kx 1.2: the summary counts the checks" "e2e: 22 passed, 0 failed, 0 skipped" "$TMP/full.out"
 expect_in "kx 1.2: the version tag is the run's" "0.0.0-e2e.4242.1" "$TMP/full.out"
 expect_not_in "kx 1.2: the token is never printed" "$FAKE_TOKEN" "$TMP/full.out"
 expect_not_in "kx 1.2: the variable's value is never printed by kx" "Set KX_E2E_VAR=" "$TMP/full.out"
@@ -329,7 +347,7 @@ echo "# a pull request run on GitHub: kx must still deploy"
 e2e run pr GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY="$TMP/pr.summary"
 expect_eq "pull request: the run passes (kx runs as a generic CI)" 0 "$(rc_of pr)"
 expect_in "pull request: the job summary has a table" "| PASS | deploy |" "$TMP/pr.summary"
-expect_in "pull request: a skip-free run says so in the summary" "20 passed, 0 failed, 0 skipped" "$TMP/pr.summary"
+expect_in "pull request: a skip-free run says so in the summary" "22 passed, 0 failed, 0 skipped" "$TMP/pr.summary"
 
 echo "# kx 1.1: kx 1.2's checks are skipped"
 e2e run old FAKE_MODE=1.1 FAKE_VERSION=1.1.1-0.20261129061246-d647595d551b
@@ -339,11 +357,13 @@ for step in generate version-tag repository env scale; do
 done
 GITHUB_ACTIONS=true e2e run old-gh FAKE_MODE=1.1 FAKE_VERSION=1.1.0 GITHUB_ACTIONS=true
 expect_in "kx 1.1: a skip is a notice on GitHub" "::notice title=e2e env::" "$TMP/old-gh.out"
-for line in "PASS deploy:" "PASS deploy-live:" "PASS rollback:" "PASS status:" "PASS logs:" "PASS no-dockerfile-in-ci:"; do
+for line in "PASS deploy-image:" "PASS deploy:" "PASS deploy-live:" "PASS rollback: kx rollback --yes put the image deployed with --image back" \
+  "PASS status:" "PASS logs:" "PASS no-dockerfile-in-ci:"; do
   expect_in "kx 1.1: ${line%%:*}" "$line" "$TMP/old.out"
 done
 expect_not_in "kx 1.1: nothing fails" "FAIL " "$TMP/old.out"
-expect_eq "kx 1.1: rollback leaves this run's build" "Welcome to nginx" "$(state_of old marker)"
+expect_eq "kx 1.1: rollback puts the --image deploy back" "<h1>Welcome to nginx!</h1>" "$(state_of old marker)"
+expect_in "kx 1.1: --image deploys the base image" "deploy --app kx-ci-e2e --image nginx/nginx-unprivileged:1.30-alpine --json" "$TMP/old.calls"
 
 echo "# kx 1.2 or newer must have kx 1.2's features"
 e2e run missing FAKE_MODE=1.1 FAKE_VERSION=1.2.0
@@ -400,7 +420,7 @@ expect_in "a token for another organization fails" "FAIL token: KX_TOKEN is for 
 echo "# deploys left today"
 e2e run quota FAKE_LIMIT=5
 expect_eq "too few deploys left fails before deploying" 1 "$(rc_of quota)"
-expect_in "too few deploys left says how many" "FAIL quota: only 5 of 5 deploys are left today in e2e-gi42; this run needs 7" "$TMP/quota.out"
+expect_in "too few deploys left says how many" "FAIL quota: only 5 of 5 deploys are left today in e2e-gi42; this run needs 8" "$TMP/quota.out"
 expect_eq "too few deploys left deploys nothing" 3 "$(state_of quota version)"
 
 echo "# cleanup"
@@ -418,6 +438,13 @@ expect_eq "cleanup of a changed app passes" 0 "$rc"
 expect_eq "cleanup removes the e2e variable" "" "$(cat "$TMP/messy-first.state/env")"
 expect_eq "cleanup scales back to one replica" 1 "$(cat "$TMP/messy-first.state/replicas")"
 expect_in "cleanup says what it left" "PASS cleanup: kx-ci-e2e is live at v5" "$TMP/messy.out"
+
+echo "# a new app, with nothing deployed before"
+FRESH=yes e2e run fresh FAKE_MODE=1.1 FAKE_VERSION=1.1.0
+expect_eq "a new app: the run passes" 0 "$(rc_of fresh)"
+expect_in "a new app: rollback has the --image deploy to go back to" "PASS rollback:" "$TMP/fresh.out"
+FRESH=yes e2e run fresh12
+expect_eq "a new app, kx 1.2: the run passes" 0 "$(rc_of fresh12)"
 
 echo "# usage"
 if KX_TOKEN="" KX_E2E_APP=kx-ci-e2e bash "$SCRIPT" run "$FAKEBIN/kx" >"$TMP/notoken.out" 2>&1; then
