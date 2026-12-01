@@ -388,12 +388,14 @@ const maxEnvFile = 1 << 20
 // ends at " #" (a comment) and loses its outer spaces, and a value in
 // double quotes takes \n, \" and \\ while one in single quotes is taken as
 // written. ${...} is not expanded. Errors name the line, never its text.
+// A file kx can't read isn't named either: --from-file's value may be a
+// secret that took the file's place.
 func readEnvFile(a *App, name string, allowEmpty bool) ([][2]string, error) {
 	path := name
 	if !filepath.IsAbs(path) && a.Dir != "" {
 		path = filepath.Join(a.Dir, path)
 	}
-	cantRead := &kxerr.Usage{What: "kx can't read " + name + ".", Fix: "Check the --from-file path, then run the command again."}
+	cantRead := &kxerr.Usage{What: "kx can't read the --from-file file (kx doesn't show its name: it may be a secret).", Fix: "Check the --from-file path, then run the command again."}
 	f, err := os.Open(path) //nolint:gosec // G304: the file the person named
 	if err != nil {
 		return nil, cantRead

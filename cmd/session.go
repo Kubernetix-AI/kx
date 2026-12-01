@@ -41,7 +41,33 @@ func (a *App) session(cmd *cobra.Command, appFlag string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseNameValueNames(cmd, cfg); err != nil {
+		return nil, err
+	}
 	return &Session{App: a, P: a.printer(), Cfg: cfg, CI: cfg.CI, flags: flags, command: topCommand(cmd), path: cmd.CommandPath()}, nil
+}
+
+// refuseNameValueNames refuses an app or organization name with "=" in it
+// (mayBeSecret) before kx logs in or sends it anywhere. --app and --org
+// were checked before the command ran, so this is KX_APP, KX_ORG or a
+// command's argument (kx apps get).
+func refuseNameValueNames(cmd *cobra.Command, cfg config.Resolved) error {
+	for _, n := range []struct {
+		value, env, what string
+		source           config.Source
+	}{
+		{cfg.App, config.EnvApp, "the app's", cfg.AppSource},
+		{cfg.Org, config.EnvOrg, "the organization's", cfg.OrgSource},
+	} {
+		switch {
+		case !mayBeSecret(n.value):
+		case n.source == config.SourceEnv:
+			return &kxerr.Usage{What: n.env + " holds NAME=VALUE (kx doesn't show it: it may be a secret).", Fix: "Set " + n.env + " to " + n.what + " name, or unset it."}
+		default:
+			return &kxerr.Usage{What: nameValueGiven(cmd.CommandPath()), Fix: "See examples: " + cmd.CommandPath() + " --help"}
+		}
+	}
+	return nil
 }
 
 // topCommand is the name of cmd's command right under kx: "token" for

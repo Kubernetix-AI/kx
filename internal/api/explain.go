@@ -126,6 +126,8 @@ func Explain(err error) Problem {
 		return Problem{"not_logged_in", "You're not logged in to Kubernetix.", "Run: kx login", ExitAuth}
 	case errors.As(err, &ended):
 		return loginEnded(ended.Org)
+	case errors.As(err, &orgNot) && secretish(orgNot.Org):
+		return Problem{"org_not_logged_in", "You asked for an organization this computer isn't logged in to (kx doesn't show its name: it may be a secret); it's logged in to " + joinAnd(orgNot.LoggedIn) + ".", checkOrgFix, ExitAuth}
 	case errors.As(err, &orgNot):
 		what := "You asked for " + orgNot.Org
 		if orgNot.FromFolder {
@@ -142,6 +144,8 @@ func Explain(err error) Problem {
 		return Problem{"org_not_logged_in", "The token you pasted is for " + elsewhere.TokenOrg + ", but this command is for " + elsewhere.Org + ".", "Run: kx login --org " + elsewhere.Org, ExitAuth}
 	case errors.Is(err, kxerr.ErrTokenCreateMoved):
 		return Problem{"token_create_not_allowed", "kx can't create tokens; only people signed in to the dashboard can.", "Create one in the dashboard: Settings → API tokens (for CI, the app's Deploy tab)", ExitUsage}
+	case errors.As(err, &orgMis) && secretish(orgMis.Org):
+		return Problem{"token_org_mismatch", "KX_TOKEN belongs to " + orgMis.TokenOrg + ", but you asked for another organization (kx doesn't show its name: it may be a secret).", checkOrgFix, ExitAuth}
 	case errors.As(err, &orgMis):
 		what := "KX_TOKEN belongs to " + orgMis.TokenOrg + ", but you asked for " + orgMis.Org + "."
 		if orgMis.FromFolder {
@@ -225,7 +229,11 @@ func Explain(err error) Problem {
 	case errors.As(err, &noVer):
 		return Problem{"version_not_found", noVer.App + " has no " + noVer.Version + ".", "See recent versions: kx status", ExitNotFound}
 	case errors.As(err, &noTok):
-		return Problem{"token_not_found", "There's no token " + noTok.Which + " in " + orgOr(noTok.Org, "this organization") + ".", "See your tokens: kx token list", ExitNotFound}
+		what := "There's no token " + noTok.Which + " in " + orgOr(noTok.Org, "this organization") + "."
+		if secretish(noTok.Which) {
+			what = "There's no token by that name in " + orgOr(noTok.Org, "this organization") + " (kx doesn't show it: it may be a secret)."
+		}
+		return Problem{"token_not_found", what, "See your tokens: kx token list", ExitNotFound}
 	case errors.As(err, &unlinked):
 		return explainUnlinked(unlinked)
 	case errors.Is(err, kxerr.ErrNotLinked):
@@ -274,7 +282,28 @@ func tagTaken(e *kxerr.TagTaken) Problem {
 	return Problem{"tag_taken", what, fix, ExitPush}
 }
 
+// secretish reports whether a name kx was given (an app's, an
+// organization's, a token's) has "=" in it: it may be NAME=VALUE that took
+// the name's place (kx env set --app $APP DB_URL=…, with $APP empty), so
+// kx never repeats it. kx refuses an app or organization name like that
+// before asking Kubernetix; this keeps one that got here another way out
+// of the messages.
+func secretish(name string) bool { return strings.Contains(name, "=") }
+
+// checkOrgFix is the fix for an organization kx can't use.
+const checkOrgFix = "Check the name, or see where you're logged in: kx whoami"
+
 func explainAPI(e *Error) Problem {
+	if secretish(e.Ctx.App) || secretish(e.Ctx.Org) {
+		// Explained as if kx didn't know the name: "That app doesn't exist."
+		c := *e
+		for _, name := range []*string{&c.Ctx.App, &c.Ctx.Org} {
+			if secretish(*name) {
+				*name = ""
+			}
+		}
+		e = &c
+	}
 	src, org := e.Ctx.TokenSource, e.Ctx.Org
 	named := tokenLabel(e)
 
@@ -373,9 +402,9 @@ func explainAPI(e *Error) Problem {
 		return Problem{"deployment_not_found", "That deployment doesn't exist.", "See recent deploys: kx status", ExitNotFound}
 	case "org_not_found":
 		if org != "" {
-			return Problem{"org_not_found", "There's no organization called " + org + ".", "Check the name, or see where you're logged in: kx whoami", ExitNotFound}
+			return Problem{"org_not_found", "There's no organization called " + org + ".", checkOrgFix, ExitNotFound}
 		}
-		return Problem{"org_not_found", "That organization doesn't exist.", "Check the name, or see where you're logged in: kx whoami", ExitNotFound}
+		return Problem{"org_not_found", "That organization doesn't exist.", checkOrgFix, ExitNotFound}
 
 	case "duplicate_app":
 		app := orgOr(e.Ctx.App, "that name")

@@ -129,7 +129,9 @@ func TestEnvSet_BadArgumentsNeverShowAValue(t *testing.T) {
 		{[]string{"env", "set", secretValue}, "Argument 1 isn't NAME=VALUE, nor the name of a variable in kx's environment.", "Run: kx env set LOG_LEVEL=debug"},
 		{[]string{"env", "set", "A=1", "A=2"}, "A is given twice.", "Give each variable once."},
 		{[]string{"env", "set", "--from-file", "bad.env"}, "Line 2 of bad.env isn't NAME=VALUE.", "Fix that line, then run the command again."},
-		{[]string{"env", "set", "--from-file", "missing.env"}, "kx can't read missing.env.", "Check the --from-file path, then run the command again."},
+		// A file kx can't read isn't named: the value may be a secret.
+		{[]string{"env", "set", "--from-file", "missing.env"}, "kx can't read the --from-file file (kx doesn't show its name: it may be a secret).", "Check the --from-file path, then run the command again."},
+		{[]string{"env", "set", "--from-file", secretValue}, "kx can't read the --from-file file (kx doesn't show its name: it may be a secret).", "Check the --from-file path, then run the command again."},
 		{[]string{"env", "unset"}, "kx env unset needs at least one name.", "Run: kx env unset OLD_FLAG"},
 		{[]string{"env", "unset", "A=" + secretValue}, "Argument 1 isn't a name: kx env unset takes names only.", "Run: kx env unset OLD_FLAG"},
 		{[]string{"env", "unset", secretValue}, "Argument 1 isn't a name: kx env unset takes names only.", "Run: kx env unset OLD_FLAG"},

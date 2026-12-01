@@ -93,5 +93,17 @@ mistyped option suggests the closest option, on every command.
 A group whose arguments may hold a secret (like `kx env`, where a value can be typed without
 `set`) adds `Annotations: map[string]string{sensitiveArgs: "true"}`: kx then repeats a mistyped
 sub-command only when it's close to one of the group's, and never an option's value or an
-option it can't read, there or in the group's commands. A word with `=` in it, and a value
-given to an on/off option, are never repeated, on any command.
+option it can't read, there or in the group's commands; and it refuses an option's value with
+`=` in it before the command runs. `flagError` reads the flag parser's typed errors; a parser
+error of another kind is shown as the parser words it, except under `sensitiveArgs`.
+
+A value given to an on/off option is never repeated, on any command. Nor is a word with `=` in
+it that kx can't use, since it may be a `NAME=VALUE` typed in the wrong place (`kx env set
+--app $APP DB_URL=$DB_URL`, with `$APP` empty): `--app` and `--org` with one are refused before
+any command runs (`refuseNameValueOptions`), `KX_APP` and `KX_ORG` in `App.session`, a mistyped
+command with one is answered without it (`unknownCommand`), and `api.Explain` leaves such an
+app or organization name out of what Kubernetix answered, and out of the wrong-organization and
+no-such-token messages. A command that checks an argument or an option's value itself uses
+`mayBeSecret` and `nameValueGiven`, as `kx link` and `kx deploy --tag` do.
+`TestNoCommandRepeatsNameValue` gives every command, and each of its options that takes a
+value, such a word, so a new command or option is checked too.

@@ -52,7 +52,11 @@ type linkChoice struct {
 
 func runLink(ctx context.Context, a *App, cmd *cobra.Command, name string) error {
 	if name != "" && !config.ValidAppName(name) {
-		return &kxerr.Usage{What: fmt.Sprintf("%q isn't an app name; app names look like shop-api.", name), Fix: "See your apps: kx apps list"}
+		what := fmt.Sprintf("%q isn't an app name; app names look like shop-api.", name)
+		if mayBeSecret(name) {
+			what = nameValueGiven("kx link")
+		}
+		return &kxerr.Usage{What: what, Fix: "See your apps: kx apps list"}
 	}
 	s, err := a.session(cmd, "")
 	if err != nil {

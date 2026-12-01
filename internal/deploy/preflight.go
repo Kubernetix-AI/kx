@@ -40,7 +40,11 @@ func Preflight(ctx context.Context, b Builder, dir, dockerfile string) (*Dockerf
 		return nil, err
 	}
 	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-		return nil, &kxerr.Usage{What: "There's no folder " + abs + " to build.", Fix: "Check the --build path, then run kx deploy again."}
+		what := "There's no folder " + abs + " to build."
+		if strings.Contains(dir, "=") { // it may be NAME=VALUE (a secret) typed after --build
+			what = "There's no folder at the --build path (kx doesn't show it: it may be a secret)."
+		}
+		return nil, &kxerr.Usage{What: what, Fix: "Check the --build path, then run kx deploy again."}
 	}
 	var path string
 	var data []byte
@@ -49,7 +53,11 @@ func Preflight(ctx context.Context, b Builder, dir, dockerfile string) (*Dockerf
 			return nil, err
 		}
 		if data, err = readDockerfile(path); err != nil {
-			return nil, &kxerr.Usage{What: "There's no Dockerfile at " + path + ".", Fix: "Check the --dockerfile path, then run kx deploy again."}
+			what := "There's no Dockerfile at " + path + "."
+			if strings.Contains(dockerfile, "=") { // it may be NAME=VALUE (a secret) typed after --dockerfile
+				what = "There's no Dockerfile at the --dockerfile path (kx doesn't show it: it may be a secret)."
+			}
+			return nil, &kxerr.Usage{What: what, Fix: "Check the --dockerfile path, then run kx deploy again."}
 		}
 	} else {
 		for _, name := range []string{"Dockerfile", "dockerfile"} {

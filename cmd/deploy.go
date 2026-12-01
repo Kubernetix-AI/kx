@@ -126,7 +126,7 @@ func runDeploy(ctx context.Context, a *App, cmd *cobra.Command, o deployOpts) er
 		return err
 	}
 
-	timeout, err := parseTimeout(o.timeout)
+	timeout, err := parseTimeout("kx deploy", o.timeout)
 	if err != nil {
 		return fail(err)
 	}
@@ -135,17 +135,22 @@ func runDeploy(ctx context.Context, a *App, cmd *cobra.Command, o deployOpts) er
 			return fail(&kxerr.Usage{What: "--image deploys an image that's already built, so it can't be used with --build or --dockerfile.", Fix: "Run: kx deploy --image <image>"})
 		}
 		if !imageRefRe.MatchString(o.image) {
-			return fail(&kxerr.Usage{What: fmt.Sprintf("%q isn't an image name.", o.image), Fix: "Run: kx deploy --image registry.kubernetix.ai/<org>/<app>@sha256:<digest>"})
+			what := fmt.Sprintf("%q isn't an image name.", o.image)
+			if mayBeSecret(o.image) {
+				what = nameValueGiven("kx deploy --image")
+			}
+			return fail(&kxerr.Usage{What: what, Fix: "Run: kx deploy --image registry.kubernetix.ai/<org>/<app>@sha256:<digest>"})
 		}
 		if o.tag != "" || o.repository != "" {
 			return fail(&kxerr.Usage{What: "--image deploys an image that's already pushed, so it can't be used with --tag or --repository.", Fix: "Run: kx deploy --image <image>"})
 		}
 	}
 	if o.tag != "" && !imageTagRe.MatchString(o.tag) {
-		return fail(&kxerr.Usage{
-			What: fmt.Sprintf("%q isn't an image tag: use up to 128 letters, digits, _ . and -, starting with a letter, digit or _.", o.tag),
-			Fix:  "Run: kx deploy --tag 1.4.0",
-		})
+		what := fmt.Sprintf("%q isn't an image tag: use up to 128 letters, digits, _ . and -, starting with a letter, digit or _.", o.tag)
+		if mayBeSecret(o.tag) {
+			what = nameValueGiven("kx deploy --tag")
+		}
+		return fail(&kxerr.Usage{What: what, Fix: "Run: kx deploy --tag 1.4.0"})
 	}
 	if o.repository != "" {
 		if err := checkRepositoryFlag(o.repository); err != nil {
@@ -222,6 +227,9 @@ func withAddress(repo string) (string, bool) {
 // checkRepositoryFlag checks --repository before anything else happens:
 // a repository name, not a whole image name.
 func checkRepositoryFlag(repo string) error {
+	if mayBeSecret(repo) {
+		return &kxerr.Usage{What: nameValueGiven("kx deploy --repository"), Fix: "Run: kx deploy --repository shop-frontend"}
+	}
 	if config.HasTagsSegment(repo) {
 		return &kxerr.Usage{What: tagsSegment, Fix: "Choose a name without that segment, then run kx deploy again."}
 	}
@@ -306,10 +314,17 @@ func short(commit string) string {
 	return commit
 }
 
-func parseTimeout(s string) (time.Duration, error) {
+// parseTimeout reads the --timeout of command (kx deploy, kx env set, kx
+// scale, ...).
+func parseTimeout(command, s string) (time.Duration, error) {
 	d, err := time.ParseDuration(strings.TrimSpace(s))
 	if err != nil || d < 10*time.Second || d > 24*time.Hour {
-		return 0, &kxerr.Usage{What: "kx deploy --timeout takes a length of time from 10s to 24h, like 18m or 1h.", Fix: "Run: kx deploy --timeout 20m"}
+		fix := "Run: kx deploy --timeout 20m"
+		if command != "kx deploy" {
+			// "Run: kx scale --timeout 20m" would drop the change.
+			fix = "Run " + command + " again with a length of time, like --timeout 20m."
+		}
+		return 0, &kxerr.Usage{What: command + " --timeout takes a length of time from 10s to 24h, like 18m or 1h.", Fix: fix}
 	}
 	return d, nil
 }

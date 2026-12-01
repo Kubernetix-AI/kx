@@ -1,8 +1,8 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -69,6 +69,9 @@ func newRoot(a *App) *cobra.Command {
 		Args:          cobra.ArbitraryArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
+		// Every command runs this before its own run, so before kx logs in
+		// or asks Kubernetix anything.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return refuseNameValueOptions(cmd) },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return unknownCommand(cmd, args[0])
@@ -117,8 +120,23 @@ func newRoot(a *App) *cobra.Command {
 	// Cobra adds kx completion (hidden) only when kx runs; adding it now
 	// lets guardGroups reach it too.
 	root.InitDefaultCompletionCmd()
+	completionShells(root)
 	guardGroups(root)
 	return root
+}
+
+// completionShells gives kx completion's commands (bash, zsh, ...) kx's
+// check of their arguments: they take none, and cobra's own check fails
+// with a message kx can't explain, which repeats the argument.
+func completionShells(root *cobra.Command) {
+	for _, c := range root.Commands() {
+		if c.Name() != "completion" {
+			continue
+		}
+		for _, shell := range c.Commands() {
+			shell.Args = usageArgs(0, 0, "")
+		}
+	}
 }
 
 // guardGroups makes every command group under c (kx token, kx apps, ...)
@@ -211,6 +229,38 @@ func sensitive(c *cobra.Command) bool {
 	return false
 }
 
+// mayBeSecret reports whether a word kx was given has "=" in it: it may be
+// NAME=VALUE typed where kx wanted something else (kx env set --app $APP
+// DB_URL=$DB_URL, with $APP empty, gives --app the variable), so kx never
+// repeats it when it can't use it. No app, organization, image tag or
+// repository name has one.
+func mayBeSecret(word string) bool { return strings.Contains(word, "=") }
+
+// nameValueGiven is the line saying that where ("kx link", "kx deploy
+// --tag") was given a word with "=" in it, without repeating it.
+func nameValueGiven(where string) string {
+	return where + " was given NAME=VALUE (kx doesn't show it: it may be a secret)."
+}
+
+// refuseNameValueOptions refuses, before cmd runs, an option's value with
+// "=" in it where it can't be right: any option of a command with
+// sensitiveArgs (kx env set --app, --from-file, ...), and --app or --org on
+// every command (no app or organization name has one).
+func refuseNameValueOptions(cmd *cobra.Command) error {
+	var bad string
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if bad == "" && f.Changed && mayBeSecret(f.Value.String()) &&
+			(sensitive(cmd) || f.Name == "app" || f.Name == "org") {
+			bad = f.Name
+		}
+	})
+	if bad == "" {
+		return nil
+	}
+	path := cmd.CommandPath()
+	return &kxerr.Usage{What: nameValueGiven(path + " --" + bad), Fix: "See examples: " + path + " --help"}
+}
+
 // unknownCommand explains a command that cmd (kx itself, or a group such as
 // kx token) doesn't have, suggesting the closest one it has. It never
 // repeats a word with "=" in it (NAME=VALUE), nor, in a group with
@@ -218,11 +268,12 @@ func sensitive(c *cobra.Command) bool {
 func unknownCommand(cmd *cobra.Command, name string) error {
 	path := cmd.CommandPath()
 	what := fmt.Sprintf("%s has no command called %q.", path, name)
-	// Cobra offers every command close enough, in alphabetical order;
-	// suggest the nearest, as for options (kx env unst: unset, not list).
+	// Cobra offers every command close enough, in the order they were added
+	// (kx turns cobra's sorting off); suggest the nearest, as for options
+	// (kx env unst: unset, not list).
 	s := cmd.SuggestionsFor(name)
 	sort.SliceStable(s, func(i, j int) bool { return editDistance(name, s[i]) < editDistance(name, s[j]) })
-	if strings.Contains(name, "=") || (len(s) == 0 && sensitive(cmd)) {
+	if mayBeSecret(name) || (len(s) == 0 && sensitive(cmd)) {
 		what = path + " has no command called that (kx doesn't show it: it may be a secret)."
 	}
 	if len(s) > 0 {
@@ -240,53 +291,51 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 	return &kxerr.Usage{What: what, Fix: "Commands: " + strings.Join(names, ", ") + ". See examples: " + path + " --help"}
 }
 
-var (
-	invalidFlagValueRe = regexp.MustCompile(`^invalid argument ("(?:[^"\\]|\\.)*") for "(?:-(\w), )?--([\w-]+)" flag: `)
-	shorthandNeedsRe   = regexp.MustCompile(`^flag needs an argument: '(\w)' in -`)
-)
-
-// flagError rewrites the flag parser's messages (which can carry Go parse
-// errors) as kx's two lines.
+// flagError rewrites the flag parser's errors (which can carry Go parse
+// errors) as kx's two lines. It reads the parser's typed errors, never its
+// text; an error of another kind keeps the parser's message, except on a
+// command with sensitiveArgs, where kx doesn't know what it repeats.
 func flagError(c *cobra.Command, err error) error {
-	msg := err.Error()
 	path := c.CommandPath()
-	what := strings.TrimSuffix(msg, ".") + "."
+	what := strings.TrimSuffix(err.Error(), ".") + "."
 	typed := "" // an unknown option's name, to suggest the closest one
-	if name, ok := strings.CutPrefix(msg, "unknown flag: "); ok {
-		what = fmt.Sprintf("%s doesn't have a %s option.", path, name)
-		typed = strings.TrimPrefix(name, "--")
-	} else if name, ok := strings.CutPrefix(msg, "unknown shorthand flag: "); ok {
-		what = fmt.Sprintf("%s doesn't have a -%s option.", path, strings.SplitN(strings.Trim(name, "'"), "'", 2)[0])
-		// "'i' in -imgae": a word from the unknown letter on is usually a
-		// long option typed with one dash.
-		if _, word, ok := strings.Cut(name, " in -"); ok {
-			if word, _, _ = strings.Cut(word, "="); len(word) > 1 {
-				typed = word
-			}
+	var (
+		notExist *pflag.NotExistError
+		invalid  *pflag.InvalidValueError
+		syntax   *pflag.InvalidSyntaxError
+		needs    *pflag.ValueRequiredError
+	)
+	switch {
+	case errors.As(err, &notExist) && notExist.GetSpecifiedShortnames() == "":
+		typed = notExist.GetSpecifiedName()
+		what = fmt.Sprintf("%s doesn't have a --%s option.", path, typed)
+	case errors.As(err, &notExist):
+		what = fmt.Sprintf("%s doesn't have a -%s option.", path, notExist.GetSpecifiedName())
+		// -imgae: a word from the unknown letter on is usually a long
+		// option typed with one dash.
+		if word, _, _ := strings.Cut(notExist.GetSpecifiedShortnames(), "="); len(word) > 1 {
+			typed = word
 		}
-	} else if m := invalidFlagValueRe.FindStringSubmatch(msg); m != nil {
+	case errors.As(err, &invalid):
 		// An on/off option's value is never repeated, on any command: it can
 		// be a secret (kx env set --stdin=<value>). Nor is any value on a
 		// command with sensitiveArgs.
-		switch f := c.Flags().Lookup(m[3]); {
-		case f != nil && f.Value.Type() == "bool":
-			what = fmt.Sprintf("%s --%s doesn't take a value (kx doesn't show it: it may be a secret).", path, m[3])
+		switch f := invalid.GetFlag(); {
+		case f.Value.Type() == "bool":
+			what = fmt.Sprintf("%s --%s takes only true or false (kx doesn't show what it was given: it may be a secret).", path, f.Name)
 		case sensitive(c):
-			what = fmt.Sprintf("%s --%s doesn't take that value (kx doesn't show it: it may be a secret).", path, m[3])
+			what = fmt.Sprintf("%s --%s doesn't take that value (kx doesn't show it: it may be a secret).", path, f.Name)
 		default:
-			what = fmt.Sprintf("%s --%s doesn't take %s.", path, m[3], m[1])
+			what = fmt.Sprintf("%s --%s doesn't take %q.", path, f.Name, invalid.GetValue())
 		}
-	} else if strings.HasPrefix(msg, "bad flag syntax: ") && sensitive(c) {
-		// The parser repeats the whole argument (--=<value>).
+	case errors.As(err, &syntax) && !sensitive(c):
+		// As the parser says it: bad flag syntax: --=x.
+	case errors.As(err, &needs):
+		what = fmt.Sprintf("%s --%s needs a value.", path, needs.GetFlag().Name)
+	case sensitive(c):
+		// The parser repeats the whole argument (--=<value>), or kx can't
+		// tell what it repeats.
 		what = path + " can't read one of its options (kx doesn't show it: it may be a secret)."
-	} else if name, ok := strings.CutPrefix(msg, "flag needs an argument: --"); ok {
-		what = fmt.Sprintf("%s --%s needs a value.", path, name)
-	} else if m := shorthandNeedsRe.FindStringSubmatch(msg); m != nil {
-		name := "-" + m[1]
-		if f := c.Flags().ShorthandLookup(m[1]); f != nil {
-			name = "--" + f.Name
-		}
-		what = fmt.Sprintf("%s %s needs a value.", path, name)
 	}
 	if f := closestFlag(c, typed); f != "" {
 		return &kxerr.Usage{What: what, Fix: "Did you mean: --" + f}

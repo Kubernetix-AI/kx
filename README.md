@@ -335,7 +335,10 @@ saves the change, for the next deploy. `kx env set` keeps every variable you don
   (`kx env unset` removes a variable).
 - **kx never prints a value**, not in its output, errors or `--json`: an error about an
   argument names its position (argument 2), never its text, in case it is a secret typed
-  without `NAME=`. Kubernetix hides values from tokens, so `kx env` lists names only. In GitHub
+  without `NAME=`. A `NAME=VALUE` that lands where kx wants something else, such as
+  `kx env set --app $APP DB_URL=...` with `$APP` empty, is refused without being shown:
+  `kx env set --app was given NAME=VALUE (kx doesn't show it: it may be a secret).`
+  Kubernetix hides values from tokens, so `kx env` lists names only. In GitHub
   Actions kx masks every value it sets (each line of 4 characters or more) before printing
   anything, so the app's log lines it shows after a failed deploy can't show them either.
 - **If the deploy doesn't go live**, kx says what became of the change, on a line before the

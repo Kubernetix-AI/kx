@@ -102,7 +102,7 @@ func asChange(err error) error {
 // running, today's deploys) comes before the change is saved; an error
 // after it says what became of the change (afterSave).
 func runConfigure(ctx context.Context, a *App, cmd *cobra.Command, f configureFlags, change appChange) error {
-	timeout, err := parseTimeout(f.timeout)
+	timeout, err := parseTimeout(cmd.CommandPath(), f.timeout)
 	if err != nil {
 		return err
 	}

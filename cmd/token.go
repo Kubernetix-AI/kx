@@ -166,7 +166,11 @@ func runTokenRevoke(ctx context.Context, a *App, cmd *cobra.Command, which strin
 		return &kxerr.NoToken{Which: which, Org: org}
 	case 1:
 	default:
-		return &kxerr.Usage{What: fmt.Sprintf("%d tokens match %q.", len(matches), which), Fix: "Revoke one by its prefix (see kx token list): kx token revoke <prefix>"}
+		what := fmt.Sprintf("%d tokens match %q.", len(matches), which)
+		if mayBeSecret(which) {
+			what = fmt.Sprintf("%d tokens have the name kx token revoke was given (kx doesn't show it: it may be a secret).", len(matches))
+		}
+		return &kxerr.Usage{What: what, Fix: "Revoke one by its prefix (see kx token list): kx token revoke <prefix>"}
 	}
 	t := matches[0]
 	label := fmt.Sprintf("%s (%s)", t.Prefix, t.Name)

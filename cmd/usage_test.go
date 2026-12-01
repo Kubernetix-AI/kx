@@ -158,7 +158,7 @@ func TestUnknownFlag_Suggests_EnvAndScale(t *testing.T) {
 // command: on kx env set it can be a secret (--stdin=<value>). Nor does kx
 // env repeat an option it can't read.
 func TestInvalidFlagValue_NeverShown(t *testing.T) {
-	const hidden = " doesn't take a value (kx doesn't show it: it may be a secret).\n"
+	const hidden = " takes only true or false (kx doesn't show what it was given: it may be a secret).\n"
 	checkUsage(t, []usageCase{
 		{[]string{"env", "set", "API_KEY", "--stdin=" + secretValue}, "kx env set --stdin" + hidden + "See examples: kx env set --help\n"},
 		{[]string{"env", "set", "API_KEY", `--stdin=a"b\c`}, "kx env set --stdin" + hidden + "See examples: kx env set --help\n"},
@@ -170,7 +170,7 @@ func TestInvalidFlagValue_NeverShown(t *testing.T) {
 		{[]string{"logs", "-f=" + secretValue}, "kx logs --follow" + hidden + "See examples: kx logs --help\n"},
 		{[]string{"rollback", "--yes=" + secretValue}, "kx rollback --yes" + hidden + "See examples: kx rollback --help\n"},
 		{[]string{"--version=" + secretValue}, "kx --version" + hidden + "See examples: kx --help\n"},
-		{[]string{"env", "set", "API_KEY", "--stdin=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env set --stdin doesn't take a value (kx doesn't show it: it may be a secret).","fix":"See examples: kx env set --help"}}` + "\n"},
+		{[]string{"env", "set", "API_KEY", "--stdin=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env set --stdin takes only true or false (kx doesn't show what it was given: it may be a secret).","fix":"See examples: kx env set --help"}}` + "\n"},
 
 		// An option kx can't read: on kx env not repeated; elsewhere as in 1.1.0.
 		{[]string{"env", "set", "API_KEY", "--=" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"},
@@ -254,7 +254,7 @@ func TestUsage_Unchanged(t *testing.T) {
 		{[]string{"logs", "--since", "banana"}, "kx logs --since takes a length of time like 30m, 2h or 2d.\nRun: kx logs --since 2h\n"},
 		{[]string{"logs", "--since"}, "kx logs --since needs a value.\nSee examples: kx logs --help\n"},
 		// Changed in 1.2.0: an on/off option never repeats the value it was given.
-		{[]string{"logs", "--follow=maybe"}, "kx logs --follow doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx logs --help\n"},
+		{[]string{"logs", "--follow=maybe"}, "kx logs --follow takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx logs --help\n"},
 		{[]string{"rollback"}, "kx rollback needs --yes when it can't ask first.\nRun: kx rollback --yes\n"},
 	})
 }
@@ -327,6 +327,14 @@ func TestUsage_BeforeAutoLogin(t *testing.T) {
 		{[]string{"apps", "lst"}, "kx apps has no command called \"lst\".\nDid you mean: kx apps list\n"},
 		{[]string{"deplyo"}, "kx has no command called \"deplyo\".\nDid you mean: kx deploy\n"},
 		{[]string{"rollback", "extra"}, "kx rollback takes no arguments.\nSee examples: kx rollback --help\n"},
+		// A NAME=VALUE that took the place of an option's value (kx env set
+		// --app $APP DB_URL=$DB_URL, with $APP empty).
+		{[]string{"env", "set", "--app", dbURL, "LOG_LEVEL=debug"}, given("kx env set --app", "See examples: kx env set --help")},
+		{[]string{"env", "unset", "--app", dbURL, "OLD_FLAG"}, given("kx env unset --app", "See examples: kx env unset --help")},
+		{[]string{"env", "list", "--app", dbURL}, given("kx env list --app", "See examples: kx env list --help")},
+		{[]string{"env", "--org", dbURL}, given("kx env --org", "See examples: kx env --help")},
+		{[]string{"status", "--app", dbURL}, given("kx status --app", "See examples: kx status --help")},
+		{[]string{"apps", "get", dbURL}, given("kx apps get", "See examples: kx apps get --help")},
 	} {
 		h := newHarness(t)
 		h.link("shop-api", appShopID, "acme-corp")

@@ -126,10 +126,10 @@ func TestUnknownFlag(t *testing.T) {
 		want string
 	}{
 		// An on/off option never repeats the value it was given (1.2.0).
-		{[]string{"logs", "--follow=maybe"}, "kx logs --follow doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx logs --help\n"},
-		{[]string{"logs", "-f=maybe"}, "kx logs --follow doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx logs --help\n"},
+		{[]string{"logs", "--follow=maybe"}, "kx logs --follow takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx logs --help\n"},
+		{[]string{"logs", "-f=maybe"}, "kx logs --follow takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx logs --help\n"},
 		{[]string{"logs", "--since"}, "kx logs --since needs a value.\nSee examples: kx logs --help\n"},
-		{[]string{"token", "revoke", "x", "-y=maybe"}, "kx token revoke --yes doesn't take a value (kx doesn't show it: it may be a secret).\nSee examples: kx token revoke --help\n"},
+		{[]string{"token", "revoke", "x", "-y=maybe"}, "kx token revoke --yes takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx token revoke --help\n"},
 	} {
 		h.expect(h.run(tc.args...), 2)
 		if h.err.String() != tc.want {

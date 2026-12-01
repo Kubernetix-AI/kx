@@ -794,3 +794,41 @@ func TestShellQuote(t *testing.T) {
 		}
 	}
 }
+
+// An app's, organization's or token's name with "=" in it may be
+// NAME=VALUE that took the name's place (kx env set --app $APP DB_URL=…,
+// with $APP empty): the messages that would name it never repeat it. kx
+// refuses such an app or organization name before asking Kubernetix; these
+// cover one that got here another way.
+func TestExplain_NeverRepeatsANameValue(t *testing.T) {
+	const secret = "s3cr3t-value-never-printed"
+	word := "DB_URL=postgres://u:" + secret + "@h/db"
+	apiErr := func(status int, code string, ctx ErrContext) *Error {
+		return &Error{Status: status, Code: code, Message: "server says no", Method: "GET", Path: "/apps", Ctx: ctx}
+	}
+	notFound := apiErr(404, "app_not_found", ErrContext{Org: "acme-corp", App: word})
+	for _, tc := range []explainCase{
+		{"no such app", notFound, Problem{"app_not_found", "That app doesn't exist.", "See your apps: kx apps list", 4}},
+		{"no such app, org hidden too", apiErr(404, "app_not_found", ErrContext{Org: word, App: word}), Problem{"app_not_found", "That app doesn't exist.", "See your apps: kx apps list", 4}},
+		{"no such org", apiErr(404, "org_not_found", ErrContext{Org: word}), Problem{"org_not_found", "That organization doesn't exist.", "Check the name, or see where you're logged in: kx whoami", 4}},
+		{"role in a hidden org", apiErr(403, "insufficient_permissions", ErrContext{Org: word, TokenSource: kxerr.SourceLogin}), Problem{"insufficient_permissions", "Your role in this organization doesn't allow that.", "Ask an admin of your organization for access.", 3}},
+		// Only the name with "=" is left out.
+		{"role, app hidden", apiErr(403, "insufficient_permissions", ErrContext{Org: "acme-corp", App: word, TokenSource: kxerr.SourceLogin}), Problem{"insufficient_permissions", "Your role in acme-corp doesn't allow that.", "Ask an admin of acme-corp for access.", 3}},
+		{"org not logged in", &kxerr.OrgNotLoggedIn{Org: word, LoggedIn: []string{"acme-corp", "acme-labs"}},
+			Problem{"org_not_logged_in", "You asked for an organization this computer isn't logged in to (kx doesn't show its name: it may be a secret); it's logged in to acme-corp and acme-labs.", "Check the name, or see where you're logged in: kx whoami", 3}},
+		{"KX_TOKEN for another org", &kxerr.TokenOrgMismatch{TokenOrg: "acme-corp", Org: word},
+			Problem{"token_org_mismatch", "KX_TOKEN belongs to acme-corp, but you asked for another organization (kx doesn't show its name: it may be a secret).", "Check the name, or see where you're logged in: kx whoami", 3}},
+		{"no such token", &kxerr.NoToken{Which: word, Org: "acme-corp"},
+			Problem{"token_not_found", "There's no token by that name in acme-corp (kx doesn't show it: it may be a secret).", "See your tokens: kx token list", 4}},
+	} {
+		got := Explain(tc.err)
+		if got != tc.want {
+			t.Errorf("%s: Explain() =\n  %+v\nwant\n  %+v", tc.name, got, tc.want)
+		}
+		checkShape(t, got)
+	}
+	// The error itself is left as it was.
+	if notFound.Ctx.App != word || notFound.Ctx.Org != "acme-corp" {
+		t.Fatalf("Explain changed the error's context: %+v", notFound.Ctx)
+	}
+}

@@ -66,9 +66,23 @@
   list"; `kx env unst`: unset). A word kx can't match to one, such as a value typed without
   `set`, isn't repeated in the error, nor is a `NAME=VALUE` typed in place of any command.
 - An option that is on or off (`--stdin`, `--allow-empty`, `--no-deploy`, `--follow`, ...)
-  never repeats a value it was given, on any command: `kx env set --stdin=<value>` says
-  "kx env set --stdin doesn't take a value (kx doesn't show it: it may be a secret)." On
-  `kx env` and its commands, no option's value is repeated, nor an option kx can't read.
+  takes only `true` or `false`, and never repeats another value it was given, on any command:
+  `kx env set --stdin=<value>` says "kx env set --stdin takes only true or false (kx doesn't
+  show what it was given: it may be a secret)." On `kx env` and its commands, no option's value
+  is repeated, nor an option kx can't read, nor the name of a `--from-file` file it can't read.
+- A word with `=` in it may be a `NAME=VALUE` typed in the wrong place (`kx env set --app $APP
+  DB_URL=$DB_URL` with `$APP` empty gives `--app` the variable), so kx never repeats one it
+  can't use, on any command. As the value of any `kx env` option, of `--app` or `--org` on
+  every command, or in `KX_APP` or `KX_ORG`, kx refuses it (exit 2) before it logs in or asks
+  Kubernetix anything: "kx env set --app was given NAME=VALUE (kx doesn't show it: it may be a
+  secret)." (In 1.1.0 kx asked Kubernetix for such an `--app` and repeated it in "There's no
+  app called ...", and repeated such an `--org` in "You asked for ...".) `kx link`,
+  `kx apps get`, `kx token revoke` and `kx deploy`'s `--tag`, `--repository`, `--image`,
+  `--build` and `--dockerfile` leave it out of their messages too.
+- `--timeout` that isn't a length of time names the command it was given to, with a fix that
+  keeps the change: "kx env set --timeout takes a length of time from 10s to 24h, like 18m or
+  1h." then "Run kx env set again with a length of time, like --timeout 20m." (it said
+  `kx deploy` for `kx env` and `kx scale` too).
 - These commands need the Configure permission, and Deploy unless `--no-deploy`. Without them
   kx says so before changing anything, with a fix for where the token came from (log in again
   with Configure ticked, or in CI an API token with Configure; for Deploy, also `--no-deploy`);
@@ -133,6 +147,8 @@
   of the app; kx says so ("it stops shop-api's deploys (CI's included) until you remove it")
   instead of "the next deploy applies it".
 - An image check that came out neither way (`image_check_error`) exits 1 and says to try again.
+- `kx completion bash` (or `zsh`, `fish`, `powershell`) given an argument says it takes none
+  (exit 2), instead of an unexpected problem (exit 1) that repeated the argument.
 - Log lines after a failure belong to the failed version by their pod template (the hash in the
   replica's name), so a serving replica recreated during the deploy isn't counted.
 
