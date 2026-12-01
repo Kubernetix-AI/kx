@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -28,19 +30,20 @@ func newLoginCmd(a *App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "login",
 		Short:   "Connect this computer to Kubernetix",
-		GroupID: groupStart,
+		GroupID: groupMore,
 		Long: `Log in by creating a token for this computer in your browser and pasting it here.
-Logging in to another organization adds it beside the first.`,
+Logging in to another organization adds it beside the first. kx deploy and the
+other commands log in this way by themselves when there's no login on a terminal.`,
 		Example: `  kx login                          open the dashboard, then paste the token
   kx login --org acme-labs          log in to another organization
-  kx login --expires 1d             make a token that lasts one day
+  kx login --expires 30d            make a token that lasts 30 days
   echo "$TOKEN" | kx login --token-stdin`,
 		Args: usageArgs(0, 0, ""),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runLogin(cmd.Context(), a, cmd, expires, fromStdin)
 		},
 	}
-	cmd.Flags().StringVar(&expires, "expires", "", "make the new token last this `time`: 1d (default 30 days)")
+	cmd.Flags().StringVar(&expires, "expires", "", "make the new token last this `time`: 1d or 30d (default 1 day)")
 	cmd.Flags().BoolVar(&fromStdin, "token-stdin", false, "read the token from standard input instead of asking")
 	return cmd
 }
@@ -56,58 +59,89 @@ func runLogin(ctx context.Context, a *App, cmd *cobra.Command, expires string, f
 	switch expires {
 	case "", "30d", "1d":
 	default:
-		return &kxerr.Usage{What: "kx login --expires takes 1d (the default is 30 days).", Fix: "Run: kx login --expires 1d"}
+		return &kxerr.Usage{What: "kx login --expires takes 1d or 30d (the default is 1 day).", Fix: "Run: kx login --expires 30d"}
 	}
 	if a.orgFlag != "" && !config.ValidOrgName(a.orgFlag) {
 		return &kxerr.Usage{What: fmt.Sprintf("%q isn't an organization name.", a.orgFlag), Fix: "Check the name, or see where you're logged in: kx whoami"}
 	}
-	p := s.P
-
-	var tok string
 	if fromStdin {
-		if tok, err = p.ReadLine(ctx); err != nil {
+		tok, err := s.P.ReadLine(ctx)
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return &kxerr.InvalidToken{Source: kxerr.SourcePaste, Reason: "nothing on standard input"}
 		}
-	} else {
-		if !p.InTTY {
-			return &kxerr.Usage{What: "kx login needs a terminal to paste the token into.", Fix: "Pipe the token in instead: kx login --token-stdin"}
-		}
-		page := tokenPageURL(s, a.orgFlag, expires)
-		if a.CanOpenBrowser() && a.OpenBrowser(page) == nil {
-			p.Info("Opening %s so you can create a token for this computer.", s.DashboardHost())
-			p.Info("If your browser didn't open, go to %s", page)
-		} else {
-			p.Info("Open this page so you can create a token for this computer:")
-			p.Info("%s", page)
-		}
-		p.Info(`Click "Create token", then "Copy", and paste it here.`)
-		if tok, err = p.ReadSecret(ctx, "Token: "); err != nil {
-			if errors.Is(err, ui.ErrNoTTY) {
-				return &kxerr.Usage{What: "kx login needs a terminal to paste the token into.", Fix: "Pipe the token in instead: kx login --token-stdin"}
-			}
-			return err
-		}
+		_, err = a.saveLogin(ctx, s, tok, a.orgFlag, false)
+		return err
 	}
+	_, err = a.interactiveLogin(ctx, s, a.orgFlag, expires, false)
+	return err
+}
 
+// approvalHint is printed before the token prompt: an account that isn't
+// approved yet can't create a token, and the page says so.
+const approvalHint = `If the page says "Awaiting approval", your account isn't approved yet; we'll email you, then run kx deploy again. Press Ctrl-C to stop.`
+
+// interactiveLogin opens the dashboard's token page for org ("" for the
+// person's own choice), asks for the token it creates and saves it, like
+// kx login. auto is set when a command logs in by itself because it found
+// no usable login; it then says so first, and leaves the next step to the
+// command. It returns the organization the login was saved for.
+func (a *App) interactiveLogin(ctx context.Context, s *Session, org, expires string, auto bool) (string, error) {
+	p := s.P
+	needTerminal := &kxerr.Usage{What: "kx login needs a terminal to paste the token into.", Fix: "Pipe the token in instead: kx login --token-stdin"}
+	if !p.InTTY {
+		return "", needTerminal
+	}
+	page := tokenPageURL(s, org, expires)
+	opened := a.CanOpenBrowser() && a.OpenBrowser(page) == nil
+	if auto && opened {
+		p.Info("First, let's connect this computer to Kubernetix. Opening your browser…")
+	} else if auto {
+		p.Info("First, let's connect this computer to Kubernetix.")
+	}
+	if opened {
+		p.Info("Opening %s so you can create a token for this computer.", s.DashboardHost())
+		p.Info("If your browser didn't open, go to %s", page)
+	} else {
+		p.Info("Open this page so you can create a token for this computer:")
+		p.Info("%s", page)
+	}
+	p.Info(`Click "Create token", then "Copy", and paste it here.`)
+	p.Info("%s", approvalHint)
+	tok, err := p.ReadSecret(ctx, "Token: ")
+	if err != nil {
+		if errors.Is(err, ui.ErrNoTTY) {
+			return "", needTerminal
+		}
+		return "", err
+	}
+	return a.saveLogin(ctx, s, tok, org, auto)
+}
+
+// saveLogin checks tok with Kubernetix and saves it for its organization,
+// replacing (and revoking, when it's safe) the token this computer used
+// for it before. asked is the organization asked for, if any. With auto,
+// it doesn't print the next step: the command that logged in carries on.
+func (a *App) saveLogin(ctx context.Context, s *Session, tok, asked string, auto bool) (string, error) {
+	p := s.P
 	if err := api.CheckToken(tok); err != nil {
 		var inv *kxerr.InvalidToken
 		if errors.As(err, &inv) {
 			inv.Source = kxerr.SourcePaste
 		}
-		return err
+		return "", err
 	}
 	c := a.newClient(s.Cfg.APIURL, tok, s.CI)
 	c.Ctx = api.ErrContext{TokenSource: kxerr.SourcePaste}
 	who, err := c.WhoAmI(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	org := who.Org.ID
 	if !config.ValidOrgName(org) {
-		return errors.New("the server named an organization kx cannot save")
+		return "", errors.New("the server named an organization kx cannot save")
 	}
 
 	login := config.OrgLogin{Token: tok, User: who.User.Email}
@@ -117,11 +151,11 @@ func runLogin(ctx context.Context, a *App, cmd *cobra.Command, expires string, f
 	prev, hadPrev := s.Cfg.User.Orgs[org]
 	s.Cfg.User.AddLogin(org, login)
 	if err := config.SaveUser(s.Cfg.UserPath, s.Cfg.User); err != nil {
-		return fmt.Errorf("saving the login: %w", err)
+		return "", fmt.Errorf("saving the login: %w", err)
 	}
 
-	if a.orgFlag != "" && a.orgFlag != org {
-		p.Warn("This token is for %s, not %s, so kx saved it for %s.", org, a.orgFlag, org)
+	if asked != "" && asked != org {
+		p.Warn("This token is for %s, not %s, so kx saved it for %s.", org, asked, org)
 	}
 	if s.Cfg.TokenSource == kxerr.SourceEnv {
 		p.Warn("KX_TOKEN is set, so kx keeps using it instead of this login.")
@@ -141,37 +175,51 @@ func runLogin(ctx context.Context, a *App, cmd *cobra.Command, expires string, f
 	if a.jsonOut {
 		out := loginJSON(org, who)
 		out.PreviousToken = previous
-		return p.PrintJSON(out)
+		return org, p.PrintJSON(out)
 	}
 	as := ""
 	if who.User.Email != "" {
 		as = " as " + who.User.Email
 	}
-	p.Info("Logged in to %s%s. %s", org, as, tokenSentence(who.Token, org))
+	p.Info("Logged in to %s%s. %s", org, as, tokenSentence(who.Token, org, a.Now()))
+	if auto {
+		p.Info("")
+		return org, nil
+	}
 	p.Info("Next: open your project folder and run kx deploy")
-	return nil
+	return org, nil
 }
 
+// tokenPageURL is the dashboard's page that creates a token for kx. kx
+// always says how long the token lasts, 1 day unless expires asks for 30
+// days, so the default doesn't depend on the page's own.
 func tokenPageURL(s *Session, org, expires string) string {
 	page := s.DashboardURL("/settings?tab=tokens&new=cli")
 	if org != "" {
 		page += "&org=" + url.QueryEscape(org)
 	}
-	if expires == "1d" {
-		page += "&expires=1d"
+	if expires != "30d" {
+		expires = "1d"
 	}
-	return page
+	return page + "&expires=" + expires
 }
 
-// tokenSentence says what the token can do and until when:
-// "This token can deploy every app in acme-corp until 11 Dec 2026."
-func tokenSentence(t *api.Token, org string) string {
+// tokenSentence says what the token can do and until when: "This token
+// can deploy and configure every app in acme-corp until 11 Dec 2026."
+func tokenSentence(t *api.Token, org string, now time.Time) string {
 	if t == nil {
 		return ""
 	}
-	verb := "read"
+	var verbs []string
 	if t.Can(api.PermDeploy) {
-		verb = "deploy"
+		verbs = append(verbs, "deploy")
+	}
+	if t.Can(api.PermConfigure) {
+		verbs = append(verbs, "configure")
+	}
+	verb := strings.Join(verbs, " and ")
+	if verb == "" {
+		verb = "read"
 	}
 	what := "every app in " + org
 	if t.AppScoped() {
@@ -179,7 +227,7 @@ func tokenSentence(t *api.Token, org string) string {
 	}
 	until := "and never expires"
 	if t.ExpiresAt != nil {
-		until = "until " + ui.Date(*t.ExpiresAt)
+		until = "until " + ui.Until(*t.ExpiresAt, now)
 	}
 	return fmt.Sprintf("This token can %s %s %s.", verb, what, until)
 }
@@ -214,7 +262,7 @@ func newLogoutCmd(a *App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "logout",
 		Short:   "Revoke this computer's token and forget it",
-		GroupID: groupAccount,
+		GroupID: groupMore,
 		Long: `Revoke the saved token on Kubernetix, then delete it from this computer.
 
 Revoking a token also revokes any tokens that were made with it. If there
@@ -508,7 +556,7 @@ func newWhoamiCmd(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:     "whoami",
 		Short:   "Show where this computer is logged in",
-		GroupID: groupAccount,
+		GroupID: groupMore,
 		Example: `  kx whoami
   kx whoami --json`,
 		Args: usageArgs(0, 0, ""),
@@ -528,6 +576,72 @@ type whoamiOrg struct {
 	Ended       bool       `json:"ended"`
 	Default     bool       `json:"default"` // the org kx uses when none is named
 	Source      string     `json:"source"`
+	// Status is what Kubernetix says about the token now: active, ended,
+	// revoked, not_accepted, or unchecked when it couldn't be asked.
+	Status string `json:"status"`
+}
+
+// What Kubernetix says about a saved login.
+const (
+	loginActive      = "active"
+	loginEnded       = "ended"
+	loginRevoked     = "revoked"
+	loginNotAccepted = "not_accepted"
+	loginUnchecked   = "unchecked"
+)
+
+// checkLogins asks Kubernetix about each saved login that hasn't ended
+// (a few at a time, briefly), so kx whoami shows one that was revoked or
+// ended on the server as such, not only after the next command fails.
+func (a *App) checkLogins(ctx context.Context, s *Session, orgs []string) map[string]string {
+	out := make(map[string]string, len(orgs))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for _, org := range orgs {
+		l := s.Cfg.User.Orgs[org]
+		if l.ExpiresAt != nil && !a.Now().Before(*l.ExpiresAt) {
+			mu.Lock()
+			out[org] = loginEnded
+			mu.Unlock()
+			continue
+		}
+		wg.Add(1)
+		go func(org, tok string) {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			status := loginNotAccepted
+			if api.CheckToken(tok) == nil {
+				cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				_, err := a.newClient(s.Cfg.APIURL, tok, s.CI).WhoAmI(cctx)
+				cancel()
+				status = loginStatus(err)
+			}
+			mu.Lock()
+			out[org] = status
+			mu.Unlock()
+		}(org, l.Token)
+	}
+	wg.Wait()
+	return out
+}
+
+func loginStatus(err error) string {
+	var apiErr *api.Error
+	switch {
+	case err == nil:
+		return loginActive
+	case !errors.As(err, &apiErr):
+		return loginUnchecked
+	case apiErr.Code == "token_revoked":
+		return loginRevoked
+	case apiErr.Code == "token_expired":
+		return loginEnded
+	case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden:
+		return loginNotAccepted
+	}
+	return loginUnchecked
 }
 
 type whoamiOut struct {
@@ -546,7 +660,7 @@ func runWhoami(ctx context.Context, a *App, cmd *cobra.Command) error {
 			return err
 		}
 		if a.jsonOut {
-			e := whoamiOrg{Org: who.Org.ID, User: who.User.Email, Default: true, Source: "env"}
+			e := whoamiOrg{Org: who.Org.ID, User: who.User.Email, Default: true, Source: "env", Status: loginActive}
 			if t := who.Token; t != nil {
 				e.TokenPrefix, e.ExpiresAt = t.Prefix, t.ExpiresAt
 				e.Ended = t.ExpiresAt != nil && !a.Now().Before(*t.ExpiresAt)
@@ -556,7 +670,7 @@ func runWhoami(ctx context.Context, a *App, cmd *cobra.Command) error {
 		ends, access, label := "never", "", ""
 		if t := who.Token; t != nil {
 			if t.ExpiresAt != nil {
-				ends = ui.Date(*t.ExpiresAt)
+				ends = ui.Until(*t.ExpiresAt, a.Now())
 			}
 			scope := "every app"
 			if t.AppScoped() {
@@ -573,29 +687,55 @@ func runWhoami(ctx context.Context, a *App, cmd *cobra.Command) error {
 		return kxerr.ErrNotLoggedIn
 	}
 	now := a.Now()
+	orgs := s.Cfg.User.OrgNames()
+	statuses := a.checkLogins(ctx, s, orgs)
 	var rows [][]string
 	var out []whoamiOrg
-	for _, org := range s.Cfg.User.OrgNames() {
+	broken := ""
+	for _, org := range orgs {
 		l := s.Cfg.User.Orgs[org]
+		status := statuses[org]
 		ends := "never"
-		ended := l.ExpiresAt != nil && !now.Before(*l.ExpiresAt)
+		ended := status == loginEnded
+		localEnded := l.ExpiresAt != nil && !now.Before(*l.ExpiresAt)
 		if l.ExpiresAt != nil {
-			ends = ui.Date(*l.ExpiresAt)
-			if ended {
-				ends = "ended " + ends
+			ends = ui.Until(*l.ExpiresAt, now)
+		}
+		var notes []string
+		switch status {
+		case loginEnded:
+			ends = "ended"
+			if localEnded {
+				ends += " " + ui.Until(*l.ExpiresAt, now)
 			}
+		case loginRevoked:
+			ends = "revoked"
+		case loginNotAccepted:
+			ends = "not accepted"
 		}
 		def := org == s.Cfg.User.DefaultOrg
 		if def {
-			ends += " (default)"
+			notes = append(notes, "default")
+		}
+		if status == loginUnchecked {
+			notes = append(notes, "not checked")
+		}
+		if len(notes) > 0 {
+			ends += " (" + strings.Join(notes, ", ") + ")"
+		}
+		if broken == "" && (status == loginRevoked || status == loginNotAccepted || (status == loginEnded && !localEnded)) {
+			broken = org
 		}
 		rows = append(rows, []string{org, l.User, ends})
-		out = append(out, whoamiOrg{Org: org, User: l.User, TokenPrefix: api.TokenPrefix(l.Token), ExpiresAt: l.ExpiresAt, Ended: ended, Default: def, Source: "login"})
+		out = append(out, whoamiOrg{Org: org, User: l.User, TokenPrefix: api.TokenPrefix(l.Token), ExpiresAt: l.ExpiresAt, Ended: ended, Default: def, Source: "login", Status: status})
 	}
 	if a.jsonOut {
 		return p.PrintJSON(whoamiOut{out})
 	}
 	p.Table([]string{"ORG", "USER", "LOGIN ENDS"}, rows)
+	if broken != "" {
+		p.Info("A login that stopped working needs a new one: kx login --org %s", broken)
+	}
 	return nil
 }
 

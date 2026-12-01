@@ -2,14 +2,17 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/kubernetix-ai/kx/internal/api"
 	"github.com/kubernetix-ai/kx/internal/config"
 	"github.com/kubernetix-ai/kx/internal/version"
 )
@@ -42,6 +45,37 @@ func TestHelp_OpensWithExamples(t *testing.T) {
 		if !strings.Contains(h.out.String(), "Examples:") {
 			t.Errorf("kx %s --help has no examples:\n%s", sub, h.out.String())
 		}
+	}
+}
+
+// Help's first screen: what most people need under "Get started:",
+// everything else under "More commands:".
+func TestHelp_FirstScreen_Golden(t *testing.T) {
+	h := newHarness(t)
+	h.expect(h.run("--help"), 0)
+	golden(t, "help", h.out.String())
+
+	groups := map[string][]string{}
+	var current string
+	for _, line := range strings.Split(h.out.String(), "\n") {
+		switch {
+		case strings.HasSuffix(line, ":") && !strings.HasPrefix(line, " "):
+			current = strings.TrimSuffix(line, ":")
+		case strings.HasPrefix(line, "  ") && current != "" && current != "Examples" && current != "Usage" && current != "Options":
+			groups[current] = append(groups[current], strings.Fields(line)[0])
+		case line == "":
+			current = ""
+		}
+	}
+	want := map[string][]string{
+		"Get started":   {"deploy", "status", "logs", "rollback", "open"},
+		"More commands": {"apps", "env", "scale", "link", "login", "logout", "token", "whoami", "version"},
+	}
+	if fmt.Sprint(groups) != fmt.Sprint(want) {
+		t.Fatalf("groups = %v\nwant     %v", groups, want)
+	}
+	if strings.Contains(h.out.String(), "kx login ") {
+		t.Fatalf("the examples still start with kx login:\n%s", h.out.String())
 	}
 }
 
@@ -91,10 +125,11 @@ func TestUnknownFlag(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"logs", "--follow=maybe"}, "kx logs --follow doesn't take \"maybe\".\nSee examples: kx logs --help\n"},
-		{[]string{"logs", "-f=maybe"}, "kx logs --follow doesn't take \"maybe\".\nSee examples: kx logs --help\n"},
+		// An on/off option never repeats the value it was given (1.2.0).
+		{[]string{"logs", "--follow=maybe"}, "kx logs --follow takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx logs --help\n"},
+		{[]string{"logs", "-f=maybe"}, "kx logs --follow takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx logs --help\n"},
 		{[]string{"logs", "--since"}, "kx logs --since needs a value.\nSee examples: kx logs --help\n"},
-		{[]string{"token", "revoke", "x", "-y=maybe"}, "kx token revoke --yes doesn't take \"maybe\".\nSee examples: kx token revoke --help\n"},
+		{[]string{"token", "revoke", "x", "-y=maybe"}, "kx token revoke --yes takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx token revoke --help\n"},
 	} {
 		h.expect(h.run(tc.args...), 2)
 		if h.err.String() != tc.want {
@@ -445,4 +480,47 @@ func TestToken_RevokeByNameSkipsDeadTokens(t *testing.T) {
 		t.Fatalf("did not revoke the active ci token:\n%s", reqs)
 	}
 	h.expect(h.run("token", "revoke", "kx_oldoldol", "--yes"), 0) // revoking again is harmless
+}
+
+// Right after a deploy, replica counts can lag behind: an app that just
+// went live may show none for a minute or two.
+func TestStatus_JustDeployed_NoReplicasYet_SaysStarting(t *testing.T) {
+	h := newHarness(t)
+	h.loginAs("acme-corp", tokCorp, &dec11)
+	h.link("shop-api", appShopID, "acme-corp")
+	done := h.now.Add(-40 * time.Second)
+	h.api.deployments[appShopID] = append([]api.Deployment{{ID: "dep-16", AppID: appShopID, Version: 16, Status: "ready", CompletedAt: &done}}, h.api.deployments[appShopID]...)
+	h.api.replicas = []api.Replica{}
+	h.expect(h.run("status"), 0)
+	if !strings.Contains(h.out.String(), "Replicas  starting (counts can take a minute to appear)\n") {
+		t.Fatalf("stdout:\n%s", h.out.String())
+	}
+	h.expect(h.run("status", "--json"), 0)
+	if !strings.Contains(h.out.String(), "\"replicas\": {\n    \"ready\": 0,\n    \"total\": 0,\n    \"starting\": true,\n    \"desired\": 2\n  }") {
+		t.Fatalf("json:\n%s", h.out.String())
+	}
+
+	// Without completed_at, updated_at tells when it went live.
+	h.api.deployments[appShopID][0].CompletedAt, h.api.deployments[appShopID][0].UpdatedAt = nil, h.now.Add(-2*time.Minute)
+	h.expect(h.run("status"), 0)
+	if !strings.Contains(h.out.String(), "Replicas  starting (counts can take a minute to appear)\n") {
+		t.Fatalf("stdout:\n%s", h.out.String())
+	}
+}
+
+func TestStatus_NoReplicasLongAfterDeploy_SaysNoneRunning(t *testing.T) {
+	h := newHarness(t)
+	h.loginAs("acme-corp", tokCorp, &dec11)
+	h.link("shop-api", appShopID, "acme-corp")
+	done := h.now.Add(-10 * time.Minute)
+	h.api.deployments[appShopID] = append([]api.Deployment{{ID: "dep-16", AppID: appShopID, Version: 16, Status: "ready", CompletedAt: &done}}, h.api.deployments[appShopID]...)
+	h.api.replicas = []api.Replica{}
+	h.expect(h.run("status"), 0)
+	if !strings.Contains(h.out.String(), "Replicas  none running\n") {
+		t.Fatalf("stdout:\n%s", h.out.String())
+	}
+	h.expect(h.run("status", "--json"), 0)
+	if strings.Contains(h.out.String(), "starting") {
+		t.Fatalf("json:\n%s", h.out.String())
+	}
 }

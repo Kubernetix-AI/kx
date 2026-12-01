@@ -85,16 +85,144 @@ func TestUnknownSubcommand_EveryGroup(t *testing.T) {
 	}
 	walk(newRoot(&App{}))
 	sort.Strings(groups)
-	if strings.Join(groups, ",") != "apps,completion,token" {
-		t.Fatalf("command groups = %v, want apps, completion and token", groups)
+	if strings.Join(groups, ",") != "apps,completion,env,token" {
+		t.Fatalf("command groups = %v, want apps, completion, env and token", groups)
 	}
 	for _, g := range groups {
 		args := append(strings.Fields(g), "zzqqxx")
 		h := newHarness(t)
 		h.expect(h.run(args...), 2)
 		want := "kx " + g + " has no command called \"zzqqxx\".\n"
+		if g == "env" { // a word kx env can't match may be a value: never repeated
+			want = "kx env has no command called that (kx doesn't show it: it may be a secret).\n"
+		}
 		if !strings.HasPrefix(h.err.String(), want) || !strings.HasSuffix(h.err.String(), ". See examples: kx "+g+" --help\n") {
 			t.Errorf("kx %s zzqqxx: stderr = %q", g, h.err.String())
+		}
+	}
+}
+
+// kx env's sub-commands are suggested like every group's, the nearest one
+// first. An argument of kx env may be a value typed without kx env set, so a
+// word kx can't match to one of its commands is never repeated; nor, on any
+// command, a word with "=" in it (NAME=VALUE).
+func TestUnknownSubcommand_Env(t *testing.T) {
+	const hidden = "kx env has no command called that (kx doesn't show it: it may be a secret).\n"
+	const envCommands = "Commands: list, set, unset. See examples: kx env --help\n"
+	checkUsage(t, []usageCase{
+		{[]string{"env", "lst"}, "kx env has no command called \"lst\".\nDid you mean: kx env list\n"},
+		{[]string{"env", "sett", "LOG_LEVEL=debug"}, "kx env has no command called \"sett\".\nDid you mean: kx env set\n"},
+		{[]string{"env", "UNSET", "OLD_FLAG"}, "kx env has no command called \"UNSET\".\nDid you mean: kx env unset\n"},
+		// The nearest wins: unst is one letter from unset and two from list;
+		// st is one from set and two from list.
+		{[]string{"env", "unst", "OLD_FLAG"}, "kx env has no command called \"unst\".\nDid you mean: kx env unset\n"},
+		{[]string{"env", "st", "LOG_LEVEL=debug"}, "kx env has no command called \"st\".\nDid you mean: kx env set\n"},
+
+		// A value typed without kx env set is never repeated.
+		{[]string{"env", "API_KEY=" + secretValue}, hidden + envCommands},
+		{[]string{"env", secretValue}, hidden + envCommands},
+		{[]string{"env", "zzqqxx"}, hidden + envCommands},
+		{[]string{"env", "API_KEY=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env has no command called that (kx doesn't show it: it may be a secret).","fix":"Commands: list, set, unset. See examples: kx env --help"}}` + "\n"},
+		{[]string{"env", secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env has no command called that (kx doesn't show it: it may be a secret).","fix":"Commands: list, set, unset. See examples: kx env --help"}}` + "\n"},
+
+		// NAME=VALUE is never repeated, whatever the command.
+		{[]string{"API_KEY=" + secretValue}, "kx has no command called that (kx doesn't show it: it may be a secret).\nSee every command: kx --help\n"},
+		{[]string{"token", "API_KEY=" + secretValue}, "kx token has no command called that (kx doesn't show it: it may be a secret).\nCommands: list, revoke. See examples: kx token --help\n"},
+		{[]string{"apps", "API_KEY=" + secretValue}, "kx apps has no command called that (kx doesn't show it: it may be a secret).\nCommands: list, get. See examples: kx apps --help\n"},
+		// kx token and kx apps aren't sensitiveArgs: any other word is repeated, as in 1.1.0.
+		{[]string{"token", "frobnicate"}, "kx token has no command called \"frobnicate\".\nCommands: list, revoke. See examples: kx token --help\n"},
+		{[]string{"apps", "show"}, "kx apps has no command called \"show\".\nCommands: list, get. See examples: kx apps --help\n"},
+	})
+}
+
+// The options kx env and kx scale have are suggested like every other
+// option, and a value typed after a mistyped option is never repeated.
+func TestUnknownFlag_Suggests_EnvAndScale(t *testing.T) {
+	checkUsage(t, []usageCase{
+		{[]string{"env", "set", "API_KEY", "--stdn"}, "kx env set doesn't have a --stdn option.\nDid you mean: --stdin\n"},
+		{[]string{"env", "set", "--from-fle", ".env"}, "kx env set doesn't have a --from-fle option.\nDid you mean: --from-file\n"},
+		{[]string{"env", "set", "A=", "--allowempty"}, "kx env set doesn't have a --allowempty option.\nDid you mean: --allow-empty\n"},
+		{[]string{"env", "set", "A=1", "--no-deplyo"}, "kx env set doesn't have a --no-deplyo option.\nDid you mean: --no-deploy\n"},
+		{[]string{"env", "unset", "OLD_FLAG", "--nowait"}, "kx env unset doesn't have a --nowait option.\nDid you mean: --no-wait\n"},
+		{[]string{"env", "--ap", "shop-api"}, "kx env doesn't have a --ap option.\nDid you mean: --app\n"},
+		{[]string{"env", "list", "--ap", "shop-api"}, "kx env list doesn't have a --ap option.\nDid you mean: --app\n"},
+		{[]string{"scale", "3", "--no-deplyo"}, "kx scale doesn't have a --no-deplyo option.\nDid you mean: --no-deploy\n"},
+		{[]string{"scale", "3", "--timout", "5m"}, "kx scale doesn't have a --timout option.\nDid you mean: --timeout\n"},
+		{[]string{"env", "set", "API_KEY", "--stdn=" + secretValue}, "kx env set doesn't have a --stdn option.\nDid you mean: --stdin\n"},
+		{[]string{"env", "set", "-stdin=" + secretValue}, "kx env set doesn't have a -s option.\nDid you mean: --stdin\n"},
+		{[]string{"env", "set", "API_KEY", "--stdn", "--json"}, `{"error":{"code":"usage","message":"kx env set doesn't have a --stdn option.","fix":"Did you mean: --stdin"}}` + "\n"},
+	})
+}
+
+// An option that is on or off never repeats a value it was given, on any
+// command: on kx env set it can be a secret (--stdin=<value>). Nor does kx
+// env repeat an option it can't read.
+func TestInvalidFlagValue_NeverShown(t *testing.T) {
+	const hidden = " takes only true or false (kx doesn't show what it was given: it may be a secret).\n"
+	checkUsage(t, []usageCase{
+		{[]string{"env", "set", "API_KEY", "--stdin=" + secretValue}, "kx env set --stdin" + hidden + "See examples: kx env set --help\n"},
+		{[]string{"env", "set", "API_KEY", `--stdin=a"b\c`}, "kx env set --stdin" + hidden + "See examples: kx env set --help\n"},
+		{[]string{"env", "set", "A=", "--allow-empty=" + secretValue}, "kx env set --allow-empty" + hidden + "See examples: kx env set --help\n"},
+		{[]string{"env", "set", "A=1", "--no-deploy=" + secretValue}, "kx env set --no-deploy" + hidden + "See examples: kx env set --help\n"},
+		{[]string{"env", "unset", "OLD_FLAG", "--no-wait=" + secretValue}, "kx env unset --no-wait" + hidden + "See examples: kx env unset --help\n"},
+		{[]string{"scale", "3", "--no-deploy=" + secretValue}, "kx scale --no-deploy" + hidden + "See examples: kx scale --help\n"},
+		{[]string{"deploy", "--no-wait=" + secretValue}, "kx deploy --no-wait" + hidden + "See examples: kx deploy --help\n"},
+		{[]string{"logs", "-f=" + secretValue}, "kx logs --follow" + hidden + "See examples: kx logs --help\n"},
+		{[]string{"rollback", "--yes=" + secretValue}, "kx rollback --yes" + hidden + "See examples: kx rollback --help\n"},
+		{[]string{"--version=" + secretValue}, "kx --version" + hidden + "See examples: kx --help\n"},
+		{[]string{"env", "set", "API_KEY", "--stdin=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env set --stdin takes only true or false (kx doesn't show what it was given: it may be a secret).","fix":"See examples: kx env set --help"}}` + "\n"},
+
+		// An option kx can't read: on kx env not repeated; elsewhere as in 1.1.0.
+		{[]string{"env", "set", "API_KEY", "--=" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"},
+		{[]string{"env", "set", "---stdin=" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"},
+		{[]string{"env", "set", "---" + secretValue}, "kx env set can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx env set --help\n"}, // no "=" in it
+		{[]string{"env", "--=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx env can't read one of its options (kx doesn't show it: it may be a secret).","fix":"See examples: kx env --help"}}` + "\n"},
+		// Elsewhere it isn't repeated when it has "=" in it (it may be a
+		// secret: --=$TOKEN), and is otherwise as the parser says it.
+		{[]string{"deploy", "--=x"}, "kx deploy can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx deploy --help\n"},
+		{[]string{"deploy", "--=API_KEY=" + secretValue}, "kx deploy can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx deploy --help\n"},
+		{[]string{"status", "---API_KEY=" + secretValue}, "kx status can't read one of its options (kx doesn't show it: it may be a secret).\nSee examples: kx status --help\n"},
+		{[]string{"logs", "--=" + secretValue, "--json"}, `{"error":{"code":"usage","message":"kx logs can't read one of its options (kx doesn't show it: it may be a secret).","fix":"See examples: kx logs --help"}}` + "\n"},
+		{[]string{"deploy", "---image"}, "bad flag syntax: ---image.\nSee examples: kx deploy --help\n"},
+	})
+}
+
+// A value an option can't take is repeated (kx has only on/off and text
+// options today), except on a sensitiveArgs group and the commands under
+// it. kx env has no such option, so a command tree stands in.
+func TestInvalidFlagValue_SensitiveCommands(t *testing.T) {
+	var n int
+	noop := func(*cobra.Command, []string) error { return nil }
+	root := &cobra.Command{Use: "kx", SilenceErrors: true, SilenceUsage: true}
+	root.SetFlagErrorFunc(flagError)
+	plain := &cobra.Command{Use: "plain", RunE: noop}
+	plain.Flags().IntVar(&n, "count", 0, "")
+	group := &cobra.Command{Use: "group", RunE: noop, Annotations: map[string]string{sensitiveArgs: "true"}}
+	group.Flags().IntVar(&n, "count", 0, "")
+	leaf := &cobra.Command{Use: "leaf", RunE: noop}
+	leaf.Flags().IntVar(&n, "count", 0, "")
+	group.AddCommand(leaf)
+	root.AddCommand(plain, group)
+	run := func(args ...string) string {
+		root.SetArgs(args)
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		var u *kxerr.Usage
+		if err := root.Execute(); !errors.As(err, &u) {
+			t.Fatalf("kx %v: %v, want a usage error", args, err)
+		}
+		return u.What + "\n" + u.Fix
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"plain", "--count=abc"}, "kx plain --count doesn't take \"abc\".\nSee examples: kx plain --help"},
+		{[]string{"group", "--count=" + secretValue}, "kx group --count doesn't take that value (kx doesn't show it: it may be a secret).\nSee examples: kx group --help"},
+		{[]string{"group", "leaf", "--count=" + secretValue}, "kx group leaf --count doesn't take that value (kx doesn't show it: it may be a secret).\nSee examples: kx group leaf --help"},
+	} {
+		if got := run(tc.args...); got != tc.want {
+			t.Errorf("kx %v:\n got %q\nwant %q", tc.args, got, tc.want)
 		}
 	}
 }
@@ -132,7 +260,8 @@ func TestUsage_Unchanged(t *testing.T) {
 		{[]string{"version", "extra"}, "kx version takes no arguments.\nSee examples: kx version --help\n"},
 		{[]string{"logs", "--since", "banana"}, "kx logs --since takes a length of time like 30m, 2h or 2d.\nRun: kx logs --since 2h\n"},
 		{[]string{"logs", "--since"}, "kx logs --since needs a value.\nSee examples: kx logs --help\n"},
-		{[]string{"logs", "--follow=maybe"}, "kx logs --follow doesn't take \"maybe\".\nSee examples: kx logs --help\n"},
+		// Changed in 1.2.0: an on/off option never repeats the value it was given.
+		{[]string{"logs", "--follow=maybe"}, "kx logs --follow takes only true or false (kx doesn't show what it was given: it may be a secret).\nSee examples: kx logs --help\n"},
 		{[]string{"rollback"}, "kx rollback needs --yes when it can't ask first.\nRun: kx rollback --yes\n"},
 	})
 }
@@ -177,6 +306,57 @@ func TestUnknownFlag_Suggests(t *testing.T) {
 		{[]string{"deploy", "--imgae", "x", "--json"}, `{"error":{"code":"usage","message":"kx deploy doesn't have a --imgae option.","fix":"Did you mean: --image"}}` + "\n"},
 		{[]string{"status", "--nope", "--json"}, `{"error":{"code":"usage","message":"kx status doesn't have a --nope option.","fix":"See examples: kx status --help"}}` + "\n"},
 	})
+}
+
+// kx deploy's --repository and --tag, and kx login's --expires, are
+// suggested like every other option.
+func TestUnknownFlag_Suggests_TagsAndRepository(t *testing.T) {
+	checkUsage(t, []usageCase{
+		{[]string{"deploy", "--repositry", "shop"}, "kx deploy doesn't have a --repositry option.\nDid you mean: --repository\n"},
+		{[]string{"deploy", "--repositry=shop"}, "kx deploy doesn't have a --repositry option.\nDid you mean: --repository\n"},
+		{[]string{"deploy", "--repo", "shop"}, "kx deploy doesn't have a --repo option.\nDid you mean: --repository\n"},  // a prefix
+		{[]string{"deploy", "-repository", "shop"}, "kx deploy doesn't have a -r option.\nDid you mean: --repository\n"}, // one dash
+		{[]string{"deploy", "--tga", "1.4.0"}, "kx deploy doesn't have a --tga option.\nDid you mean: --tag\n"},
+		{[]string{"deploy", "--tags", "1.4.0"}, "kx deploy doesn't have a --tags option.\nDid you mean: --tag\n"},
+		{[]string{"login", "--expirs", "30d"}, "kx login doesn't have a --expirs option.\nDid you mean: --expires\n"},
+		{[]string{"deploy", "--repositry", "shop", "--json"}, `{"error":{"code":"usage","message":"kx deploy doesn't have a --repositry option.","fix":"Did you mean: --repository"}}` + "\n"},
+	})
+}
+
+// A mistake in how kx was called is explained before anything else, also on
+// a terminal with no login, where a command that needs one would otherwise
+// log in first.
+func TestUsage_BeforeAutoLogin(t *testing.T) {
+	for _, tc := range []usageCase{
+		{[]string{"deploy", "--imgae", "nginx"}, "kx deploy doesn't have a --imgae option.\nDid you mean: --image\n"},
+		{[]string{"status", "--jsno"}, "kx status doesn't have a --jsno option.\nDid you mean: --json\n"},
+		{[]string{"logs", "-since", "2h"}, "kx logs doesn't have a -s option.\nDid you mean: --since\n"},
+		{[]string{"apps", "lst"}, "kx apps has no command called \"lst\".\nDid you mean: kx apps list\n"},
+		{[]string{"deplyo"}, "kx has no command called \"deplyo\".\nDid you mean: kx deploy\n"},
+		{[]string{"rollback", "extra"}, "kx rollback takes no arguments.\nSee examples: kx rollback --help\n"},
+		// A NAME=VALUE that took the place of an option's value (kx env set
+		// --app $APP DB_URL=$DB_URL, with $APP empty).
+		{[]string{"env", "set", "--app", dbURL, "LOG_LEVEL=debug"}, given("kx env set --app", "See examples: kx env set --help")},
+		{[]string{"env", "unset", "--app", dbURL, "OLD_FLAG"}, given("kx env unset --app", "See examples: kx env unset --help")},
+		{[]string{"env", "list", "--app", dbURL}, given("kx env list --app", "See examples: kx env list --help")},
+		{[]string{"env", "--org", dbURL}, given("kx env --org", "See examples: kx env --help")},
+		{[]string{"status", "--app", dbURL}, given("kx status --app", "See examples: kx status --help")},
+		{[]string{"apps", "get", dbURL}, given("kx apps get", "See examples: kx apps get --help")},
+	} {
+		h := newHarness(t)
+		h.link("shop-api", appShopID, "acme-corp")
+		h.tty, h.password = true, tokCorp
+		code := h.run(tc.args...)
+		if code != 2 || h.err.String() != tc.want || h.out.String() != "" {
+			t.Errorf("kx %s: exit %d\nstderr %q\nwant   %q\nstdout %q", strings.Join(tc.args, " "), code, h.err.String(), tc.want, h.out.String())
+		}
+		if len(h.opened) != 0 {
+			t.Errorf("kx %s opened %v", strings.Join(tc.args, " "), h.opened)
+		}
+		if reqs := h.api.got(); len(reqs) != 0 {
+			t.Errorf("kx %s asked Kubernetix %v", strings.Join(tc.args, " "), reqs)
+		}
+	}
 }
 
 // kx --version and kx -v print what kx version prints.

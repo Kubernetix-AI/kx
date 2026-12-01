@@ -1,8 +1,8 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -13,11 +13,11 @@ import (
 	"github.com/kubernetix-ai/kx/internal/kxerr"
 )
 
-// Command groups, in the order --help shows them.
+// Command groups, in the order --help shows them: what most people need,
+// then the rest.
 const (
-	groupStart   = "start"
-	groupApps    = "apps"
-	groupAccount = "account"
+	groupStart = "start"
+	groupMore  = "more"
 )
 
 // registry holds every command constructor; each command file adds its
@@ -62,14 +62,16 @@ func newRoot(a *App) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "kx",
 		Short: "kx puts the app in this folder on Kubernetix.",
-		Example: `  kx login                 connect this computer to Kubernetix
-  kx deploy                build this folder and put it live
+		Example: `  kx deploy                build this folder and put it live (logs in first if needed)
   kx status                see what's live
   kx logs --follow         watch your app's output
   kx open                  open your app in the browser`,
 		Args:          cobra.ArbitraryArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
+		// Every command runs this before its own run, so before kx logs in
+		// or asks Kubernetix anything.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return refuseNameValueOptions(a, cmd) },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return unknownCommand(cmd, args[0])
@@ -95,8 +97,7 @@ func newRoot(a *App) *cobra.Command {
 
 	root.AddGroup(
 		&cobra.Group{ID: groupStart, Title: "Get started:"},
-		&cobra.Group{ID: groupApps, Title: "Your apps:"},
-		&cobra.Group{ID: groupAccount, Title: "Your account:"},
+		&cobra.Group{ID: groupMore, Title: "More commands:"},
 	)
 	cmds := make([]*cobra.Command, 0, len(registry))
 	for _, newCmd := range registry {
@@ -117,10 +118,27 @@ func newRoot(a *App) *cobra.Command {
 		}
 	}
 	// Cobra adds kx completion (hidden) only when kx runs; adding it now
-	// lets guardGroups reach it too.
+	// lets guardGroups reach it too. Its shells write to the output the root
+	// has at this point, so give it kx's.
+	root.SetOut(a.Stdout)
 	root.InitDefaultCompletionCmd()
+	completionShells(root)
 	guardGroups(root)
 	return root
+}
+
+// completionShells gives kx completion's commands (bash, zsh, ...) kx's
+// check of their arguments: they take none, and cobra's own check fails
+// with a message kx can't explain, which repeats the argument.
+func completionShells(root *cobra.Command) {
+	for _, c := range root.Commands() {
+		if c.Name() != "completion" {
+			continue
+		}
+		for _, shell := range c.Commands() {
+			shell.Args = usageArgs(0, 0, "")
+		}
+	}
 }
 
 // guardGroups makes every command group under c (kx token, kx apps, ...)
@@ -155,7 +173,7 @@ func guardGroups(c *cobra.Command) {
 
 // commandOrder is the order --help lists commands in (the order people
 // need them); commands not listed follow alphabetically.
-var commandOrder = []string{"login", "deploy", "link", "status", "logs", "open", "rollback", "apps", "whoami", "token", "logout", "version"}
+var commandOrder = []string{"deploy", "github", "status", "logs", "rollback", "open", "apps", "env", "scale", "link", "login", "logout", "token", "whoami", "version"}
 
 func commandRank(name string) string {
 	for i, n := range commandOrder {
@@ -180,30 +198,96 @@ func quickstart(a *App, cmd *cobra.Command) error {
 		return p.PrintJSON(struct {
 			Steps    []string `json:"steps"`
 			LoggedIn []string `json:"logged_in"`
-		}{[]string{"kx login", "kx deploy"}, append([]string{}, orgs...)})
+		}{[]string{"kx deploy"}, append([]string{}, orgs...)})
 	}
-	login := "connect this computer to your Kubernetix account"
+	deploy := "log in, then build this folder and put it live"
 	if len(orgs) > 0 {
-		login = "✓ logged in to " + joinAnd(orgs)
+		deploy = "build this folder and put it live (✓ logged in to " + joinAnd(orgs) + ")"
 	}
 	p.Result(strings.Join([]string{
-		"kx puts the app in this folder on Kubernetix, in three steps:",
+		"kx puts the app in this folder on Kubernetix, in two steps:",
 		"",
 		"  1. Install kx    ✓ done",
-		"  2. kx login      " + login,
-		"  3. kx deploy     build this folder and put it live",
+		"  2. kx deploy     " + deploy,
 		"",
 		"Then: kx status, kx logs, kx open. Every command: kx --help",
 	}, "\n"))
 	return nil
 }
 
+// sensitiveArgs, in a command group's Annotations, says its arguments may hold
+// a secret (kx env: a value typed without kx env set). A mistyped
+// sub-command there is repeated only when it's close to one of the group's,
+// and an option's value there, or an option kx can't read, never is.
+const sensitiveArgs = "kx:sensitive-args"
+
+// sensitive reports whether c is, or is under, a group with sensitiveArgs.
+func sensitive(c *cobra.Command) bool {
+	for ; c != nil; c = c.Parent() {
+		if c.Annotations[sensitiveArgs] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// mayBeSecret reports whether a word kx was given has "=" in it: it may be
+// NAME=VALUE typed where kx wanted something else (kx env set --app $APP
+// DB_URL=$DB_URL, with $APP empty, gives --app the variable), so kx never
+// repeats it when it can't use it. No app, organization, image tag or
+// repository name has one.
+func mayBeSecret(word string) bool { return strings.Contains(word, "=") }
+
+// nameValueGiven is the line saying that where ("kx link", "kx deploy
+// --tag") was given a word with "=" in it, without repeating it.
+func nameValueGiven(where string) string {
+	return where + " was given NAME=VALUE (kx doesn't show it: it may be a secret)."
+}
+
+// pathOption, in an option's annotations, says its value is a file's path
+// (kx env set --from-file): a path with "=" in it that names a file is
+// used, not refused by refuseNameValueOptions.
+const pathOption = "kx:path"
+
+// refuseNameValueOptions refuses, before cmd runs, an option's value with
+// "=" in it where it can't be right: any option of a command with
+// sensitiveArgs (kx env set --app, --timeout, ...), and --app or --org on
+// every command (no app or organization name has one). A pathOption's value
+// is refused only when it isn't a file.
+func refuseNameValueOptions(a *App, cmd *cobra.Command) error {
+	namesFile := func(f *pflag.Flag) bool {
+		return f.Annotations[pathOption] != nil && isFile(a.inDir(f.Value.String()))
+	}
+	var bad string
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if bad == "" && f.Changed && mayBeSecret(f.Value.String()) &&
+			(sensitive(cmd) || f.Name == "app" || f.Name == "org") && !namesFile(f) {
+			bad = f.Name
+		}
+	})
+	if bad == "" {
+		return nil
+	}
+	path := cmd.CommandPath()
+	return &kxerr.Usage{What: nameValueGiven(path + " --" + bad), Fix: "See examples: " + path + " --help"}
+}
+
 // unknownCommand explains a command that cmd (kx itself, or a group such as
-// kx token) doesn't have, suggesting the closest one it has.
+// kx token) doesn't have, suggesting the closest one it has. It never
+// repeats a word with "=" in it (NAME=VALUE), nor, in a group with
+// sensitiveArgs, a word that isn't close to a command: either may be a secret.
 func unknownCommand(cmd *cobra.Command, name string) error {
 	path := cmd.CommandPath()
 	what := fmt.Sprintf("%s has no command called %q.", path, name)
-	if s := cmd.SuggestionsFor(name); len(s) > 0 {
+	// Cobra offers every command close enough, in the order they were added
+	// (kx turns cobra's sorting off); suggest the nearest, as for options
+	// (kx env unst: unset, not list).
+	s := cmd.SuggestionsFor(name)
+	sort.SliceStable(s, func(i, j int) bool { return editDistance(name, s[i]) < editDistance(name, s[j]) })
+	if mayBeSecret(name) || (len(s) == 0 && sensitive(cmd)) {
+		what = path + " has no command called that (kx doesn't show it: it may be a secret)."
+	}
+	if len(s) > 0 {
 		return &kxerr.Usage{What: what, Fix: "Did you mean: " + path + " " + s[0]}
 	}
 	if !cmd.HasParent() {
@@ -218,40 +302,55 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 	return &kxerr.Usage{What: what, Fix: "Commands: " + strings.Join(names, ", ") + ". See examples: " + path + " --help"}
 }
 
-var (
-	invalidFlagValueRe = regexp.MustCompile(`^invalid argument ("(?:[^"\\]|\\.)*") for "(?:-(\w), )?--([\w-]+)" flag: `)
-	shorthandNeedsRe   = regexp.MustCompile(`^flag needs an argument: '(\w)' in -`)
-)
-
-// flagError rewrites the flag parser's messages (which can carry Go parse
-// errors) as kx's two lines.
+// flagError rewrites the flag parser's errors (which can carry Go parse
+// errors) as kx's two lines. It reads the parser's typed errors, never its
+// text. An option the parser can't read (---image) keeps the parser's
+// message, unless it has "=" in it; an error of another kind keeps it too,
+// except on a command with sensitiveArgs, where kx doesn't know what it
+// repeats.
 func flagError(c *cobra.Command, err error) error {
-	msg := err.Error()
 	path := c.CommandPath()
-	what := strings.TrimSuffix(msg, ".") + "."
+	what := strings.TrimSuffix(err.Error(), ".") + "."
 	typed := "" // an unknown option's name, to suggest the closest one
-	if name, ok := strings.CutPrefix(msg, "unknown flag: "); ok {
-		what = fmt.Sprintf("%s doesn't have a %s option.", path, name)
-		typed = strings.TrimPrefix(name, "--")
-	} else if name, ok := strings.CutPrefix(msg, "unknown shorthand flag: "); ok {
-		what = fmt.Sprintf("%s doesn't have a -%s option.", path, strings.SplitN(strings.Trim(name, "'"), "'", 2)[0])
-		// "'i' in -imgae": a word from the unknown letter on is usually a
-		// long option typed with one dash.
-		if _, word, ok := strings.Cut(name, " in -"); ok {
-			if word, _, _ = strings.Cut(word, "="); len(word) > 1 {
-				typed = word
-			}
+	var (
+		notExist *pflag.NotExistError
+		invalid  *pflag.InvalidValueError
+		syntax   *pflag.InvalidSyntaxError
+		needs    *pflag.ValueRequiredError
+	)
+	switch {
+	case errors.As(err, &notExist) && notExist.GetSpecifiedShortnames() == "":
+		typed = notExist.GetSpecifiedName()
+		what = fmt.Sprintf("%s doesn't have a --%s option.", path, typed)
+	case errors.As(err, &notExist):
+		what = fmt.Sprintf("%s doesn't have a -%s option.", path, notExist.GetSpecifiedName())
+		// -imgae: a word from the unknown letter on is usually a long
+		// option typed with one dash.
+		if word, _, _ := strings.Cut(notExist.GetSpecifiedShortnames(), "="); len(word) > 1 {
+			typed = word
 		}
-	} else if m := invalidFlagValueRe.FindStringSubmatch(msg); m != nil {
-		what = fmt.Sprintf("%s --%s doesn't take %s.", path, m[3], m[1])
-	} else if name, ok := strings.CutPrefix(msg, "flag needs an argument: --"); ok {
-		what = fmt.Sprintf("%s --%s needs a value.", path, name)
-	} else if m := shorthandNeedsRe.FindStringSubmatch(msg); m != nil {
-		name := "-" + m[1]
-		if f := c.Flags().ShorthandLookup(m[1]); f != nil {
-			name = "--" + f.Name
+	case errors.As(err, &invalid):
+		// An on/off option's value is never repeated, on any command: it can
+		// be a secret (kx env set --stdin=<value>). Nor is any value on a
+		// command with sensitiveArgs.
+		switch f := invalid.GetFlag(); {
+		case f.Value.Type() == "bool":
+			what = fmt.Sprintf("%s --%s takes only true or false (kx doesn't show what it was given: it may be a secret).", path, f.Name)
+		case sensitive(c):
+			what = fmt.Sprintf("%s --%s doesn't take that value (kx doesn't show it: it may be a secret).", path, f.Name)
+		default:
+			what = fmt.Sprintf("%s --%s doesn't take %q.", path, f.Name, invalid.GetValue())
 		}
-		what = fmt.Sprintf("%s %s needs a value.", path, name)
+	case errors.As(err, &syntax) && !sensitive(c) && !mayBeSecret(syntax.GetSpecifiedFlag()):
+		// As the parser says it: bad flag syntax: ---image.
+	case errors.As(err, &syntax):
+		// The parser repeats the whole argument (--=<value>).
+		what = path + " can't read one of its options (kx doesn't show it: it may be a secret)."
+	case errors.As(err, &needs):
+		what = fmt.Sprintf("%s --%s needs a value.", path, needs.GetFlag().Name)
+	case sensitive(c):
+		// kx can't tell what the parser's message repeats.
+		what = path + " can't read one of its options (kx doesn't show it: it may be a secret)."
 	}
 	if f := closestFlag(c, typed); f != "" {
 		return &kxerr.Usage{What: what, Fix: "Did you mean: --" + f}
