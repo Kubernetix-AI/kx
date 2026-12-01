@@ -599,7 +599,7 @@ check_scale() {
       fail_change "scale-$n" "after kx scale $n, kx status --json says ${got:-no} replicas"
       return
     fi
-    pass "scale-$n" "kx scale $n deployed, printed only the URL, and $APP runs $n replicas"
+    pass "scale-$n" "kx scale $n deployed, printed only the URL, and kx status says $APP runs $n"
   done
 }
 

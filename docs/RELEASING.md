@@ -149,7 +149,7 @@ Each repository has its own e2e app and token, all in the organization `e2e-gi42
 | Repository | Variables | Secret `KX_E2E_TOKEN` |
 |---|---|---|
 | Kubernetix-AI/kx | `KX_E2E_APP=kx-ci-e2e`, `KX_E2E_ORG=e2e-gi42` | an API token limited to `kx-ci-e2e`, with Deploy, Read, Push images and Configure; it expires on 27 February 2027 |
-| Kubernetix-AI/deploy | `KX_E2E_APP=kx-ci-e2e-action`, `KX_E2E_ORG=e2e-gi42` | an API token limited to `kx-ci-e2e-action`, with Deploy, Read and Push images |
+| Kubernetix-AI/deploy | `KX_E2E_APP=kx-ci-e2e-action`, `KX_E2E_ORG=e2e-gi42` | an API token limited to `kx-ci-e2e-action`, with at least Deploy, Read and Push images; it expires on 1 March 2027 |
 
 Each e2e run shows its token's end date. From 14 days before, it adds a warning, "KX_TOKEN
 expires on ..."; once the token has expired, kx's runs fail, releases included, and so do the
