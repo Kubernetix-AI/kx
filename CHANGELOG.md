@@ -66,10 +66,11 @@
   list"; `kx env unst`: unset). A word kx can't match to one, such as a value typed without
   `set`, isn't repeated in the error, nor is a `NAME=VALUE` typed in place of any command.
 - An option that is on or off (`--stdin`, `--allow-empty`, `--no-deploy`, `--follow`, ...)
-  takes only `true` or `false`, and never repeats another value it was given, on any command:
-  `kx env set --stdin=<value>` says "kx env set --stdin takes only true or false (kx doesn't
-  show what it was given: it may be a secret)." On `kx env` and its commands, no option's value
-  is repeated, nor an option kx can't read, nor the name of a `--from-file` file it can't read.
+  takes only `true` or `false` (`--help` shows it as `--follow[=true|false]`), and never
+  repeats another value it was given, on any command: `kx env set --stdin=<value>` says "kx env
+  set --stdin takes only true or false (kx doesn't show what it was given: it may be a
+  secret)." On `kx env` and its commands, no option's value is repeated, nor an option kx can't
+  read, nor the name of a `--from-file` file it can't read.
 - A word with `=` in it may be a `NAME=VALUE` typed in the wrong place (`kx env set --app $APP
   DB_URL=$DB_URL` with `$APP` empty gives `--app` the variable), so kx never repeats one it
   can't use, on any command. As the value of any `kx env` option (except a `--from-file` path

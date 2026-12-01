@@ -1,0 +1,68 @@
+# Dependabot auto-merge: turns on GitHub's auto-merge for Dependabot's patch
+# and minor updates. GitHub then squash-merges the pull request once main's
+# rules are met, including the required "CI" check. This workflow never
+# approves, merges or skips a check itself.
+#
+# Left for a person: major updates, a grouped update with any major (or
+# unknown) update in it, and updates of dependabot/fetch-metadata, the
+# action this workflow trusts.
+#
+# GitHub's documented pattern:
+# https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/automate-dependabot-with-actions#enabling-automerge-on-a-pull-request
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    name: Auto-merge patch and minor updates
+    # Only pull requests Dependabot opened, and only runs Dependabot started:
+    # a push someone else makes to its branch doesn't turn auto-merge on.
+    if: >-
+      github.repository == 'Kubernetix-AI/kx' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # gh pr merge --auto
+      pull-requests: write # gh pr merge --auto
+    steps:
+      # Fails unless the pull request is Dependabot's and its commits are
+      # Dependabot's, signed by GitHub.
+      - name: Read the update's metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # update-type is only the highest level fetch-metadata recognised, so
+      # check every dependency in the pull request instead: each one must be a
+      # patch or minor update.
+      - name: Check that every update is a patch or minor update
+        id: check
+        env:
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$UPDATES" | jq -r '.[] | "\(.dependencyName): \(.updateType // "unknown")"'
+          verdict="$(printf '%s' "$UPDATES" | jq -r '
+            if type != "array" or length == 0 then "no updates found"
+            elif any(.[]; .dependencyName == "dependabot/fetch-metadata") then "updates dependabot/fetch-metadata"
+            elif all(.[]; .updateType == "version-update:semver-patch" or .updateType == "version-update:semver-minor") then "ok"
+            else "has a major or unknown update"
+            end')"
+          if [ "$verdict" = ok ]; then
+            echo "Every update is a patch or minor update: turning on auto-merge."
+            echo "auto-merge=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not merging automatically: this pull request $verdict. It needs a person."
+            echo "auto-merge=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Turn on auto-merge
+        if: steps.check.outputs.auto-merge == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
