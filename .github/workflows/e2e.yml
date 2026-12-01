@@ -1,0 +1,106 @@
+# E2E: builds kx from the commit under test and runs scripts/e2e.sh against
+# the real Kubernetix: the app vars.KX_E2E_APP in the organization
+# vars.KX_E2E_ORG, with the secret KX_E2E_TOKEN, an API token limited to that
+# app. It deploys (from a Dockerfile, a Dockerfile kx writes, a version tag and
+# another repository), sets and unsets a variable, scales, rolls back and
+# reads status and logs, then leaves the app live with one replica and
+# without its variable. See docs/RELEASING.md, "The e2e gate".
+#
+# It runs on pushes to main, on pull requests from this repository's own
+# branches (forks get no secrets), by hand, and from the release workflow,
+# which publishes nothing unless this passes on the tagged commit.
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build kx from.
+        required: true
+        type: string
+    secrets:
+      KX_E2E_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: kx against Kubernetix
+    if: >-
+      github.repository == 'Kubernetix-AI/kx' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # The app is shared, so one e2e run at a time. A running e2e is never
+    # cancelled, but GitHub keeps only one waiting: a newer one cancels it
+    # (re-run it). Kubernetix-AI/deploy's e2e uses the same group name, but
+    # GitHub keeps groups per repository, so the two can still overlap.
+    concurrency:
+      group: kx-e2e-platform
+      cancel-in-progress: false
+    steps:
+      - name: Check the e2e settings
+        id: settings
+        env:
+          KX_TOKEN: ${{ secrets.KX_E2E_TOKEN }}
+          KX_E2E_APP: ${{ vars.KX_E2E_APP }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          missing=""
+          [ -n "$KX_TOKEN" ] || missing="the KX_E2E_TOKEN secret"
+          [ -n "$KX_E2E_APP" ] || missing="${missing:+$missing and }the KX_E2E_APP variable"
+          if [ -z "$missing" ]; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          elif [ "$EVENT" = pull_request ]; then
+            # Dependabot's pull requests get no Actions secrets.
+            echo "::notice::No e2e run: this pull request's run has no $missing."
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::This run has no $missing, so kx can't be checked against Kubernetix. See docs/RELEASING.md, \"The e2e gate\"."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.settings.outputs.run == 'true'
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0 # the tags, so go build stamps kx with its version
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.settings.outputs.run == 'true'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build kx from this commit
+        id: build
+        if: steps.settings.outputs.run == 'true'
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/kx-e2e/kx" .
+          "$RUNNER_TEMP/kx-e2e/kx" version
+
+      - name: Run the e2e checks
+        if: steps.settings.outputs.run == 'true'
+        timeout-minutes: 22
+        env:
+          KX_TOKEN: ${{ secrets.KX_E2E_TOKEN }}
+          KX_E2E_APP: ${{ vars.KX_E2E_APP }}
+          KX_ORG: ${{ vars.KX_E2E_ORG }}
+        run: scripts/e2e.sh run "$RUNNER_TEMP/kx-e2e/kx"
+
+      - name: Leave the app live, with one replica and no e2e variable
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 6
+        env:
+          KX_TOKEN: ${{ secrets.KX_E2E_TOKEN }}
+          KX_E2E_APP: ${{ vars.KX_E2E_APP }}
+          KX_ORG: ${{ vars.KX_E2E_ORG }}
+        run: scripts/e2e.sh cleanup "$RUNNER_TEMP/kx-e2e/kx"

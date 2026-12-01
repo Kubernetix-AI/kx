@@ -2,10 +2,14 @@
 # vX.Y.Z (or vX.Y.Z-rc.N) tag. See docs/RELEASING.md.
 #
 #   check    the tag is a release tag, annotated, on main; tests pass
+#   e2e      kx built from the tagged commit works against the real
+#            Kubernetix (.github/workflows/e2e.yml); nothing is published
+#            unless it passes
 #   release  goreleaser builds a draft release; every file is checked
 #            against the contract and attested; then the draft is published
 #   verify   downloads the published files the way installers do and checks
-#            checksums, archive contents, kx version and provenance
+#            checksums, archive contents, kx version and provenance, then
+#            installs kx with install.sh the way the README says
 name: Release
 
 on:
@@ -95,9 +99,20 @@ jobs:
       - name: go test -race
         run: go test -race ./...
 
+  e2e:
+    name: Check kx against Kubernetix
+    needs: check
+    uses: ./.github/workflows/e2e.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.check.outputs.commit }}
+    secrets:
+      KX_E2E_TOKEN: ${{ secrets.KX_E2E_TOKEN }}
+
   release:
     name: Build, attest and publish
-    needs: check
+    needs: [check, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -232,3 +247,17 @@ jobs:
           done
           echo "::error::releases/latest leads to ${final##*/}, not $TAG. Installers would not get this release. Re-run this job once before treating the release as bad."
           exit 1
+
+      - name: Install with install.sh, as the README says
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          LATEST: ${{ needs.check.outputs.latest }}
+        run: |
+          set -euo pipefail
+          # Pinned with KX_VERSION, and for the latest release also without
+          # it, in a clean HOME; retried while "latest" catches up.
+          if [ "$LATEST" = true ]; then
+            scripts/check-install.sh --latest "$VERSION"
+          else
+            scripts/check-install.sh "$VERSION"
+          fi

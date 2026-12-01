@@ -368,6 +368,8 @@ remind
 expect_eq "deploy, kx 1.1.0 released, no Action changes: opens Release deploy 1.1.0" "Release deploy 1.1.0" "$(title)"
 expect_in "deploy, new kx: publish command from RELEASING.md" "scripts/publish-action.sh --push 1.1.0" "$FAKE/body"
 expect_in "deploy, new kx: dry-run command" "scripts/publish-action.sh 1.1.0" "$FAKE/body"
+expect_in "deploy, new kx: post-publish smoke before the major tag" "gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=v1.1.0" "$FAKE/body"
+expect_in "deploy, new kx: then move the major tag" "scripts/publish-action.sh --move-major --push 1.1.0" "$FAKE/body"
 
 setup deploy
 change scripts/install-kx.sh "# fix" "fix: retry downloads"

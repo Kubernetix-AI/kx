@@ -1,0 +1,717 @@
+#!/usr/bin/env bash
+# e2e.sh: run a kx binary against the real Kubernetix and check what it does.
+#
+# Usage: scripts/e2e.sh run <kx>       deploy, configure, roll back and read the e2e app
+#        scripts/e2e.sh cleanup <kx>   put the app back: live, one replica, no e2e variable
+#
+# Environment:
+#   KX_TOKEN            an API token limited to the e2e app, with Deploy, Read,
+#                       Push images and Configure (never printed)
+#   KX_E2E_APP          the app to deploy, which must already exist
+#   KX_ORG              the token's organization (checked when set)
+#   KX_E2E_RUN          a unique ID for this run, digits and dots (default:
+#                       GITHUB_RUN_ID.GITHUB_RUN_ATTEMPT, else the time)
+#   KX_E2E_WORK         a folder for the run's files (default: a new temporary one)
+#   KX_E2E_TIMEOUT      how long each deploy may take (default: 8m)
+#   KX_E2E_BASE_IMAGE   the image the test sites are built on
+#
+# Every check prints one line, "PASS name: what happened", "FAIL name: ..." or
+# "SKIP name: why". kx 1.2 added kx env, kx scale, version tags, --repository
+# and writing a Dockerfile: a kx older than 1.2 skips those checks (a notice
+# on GitHub), and a kx 1.2 or newer that lacks one fails. Once a check that
+# changes the app fails, the later changes are skipped. The run exits 1 when
+# any check failed. A token that expires within 14 days is a warning.
+#
+# kx runs as in "any other CI" (CI=true, GITHUB_ACTIONS unset): on GitHub
+# Actions kx skips pull request runs on purpose, and gives every deploy of a
+# workflow run the same idempotency key, so a second deploy would only report
+# the first. Writing a Dockerfile runs kx outside CI, in a pseudo-terminal,
+# because kx writes one only where a person sees it.
+set -uo pipefail
+
+E2E_VAR=KX_E2E_VAR
+SECRET=s3cr3t
+FEATURES_SINCE=1.2
+WARN_DAYS=14
+PROMPT="Create one now?"
+
+PASSED=0
+FAILED=0
+SKIPPED=0
+BROKEN=""
+ROWS=()
+
+usage() {
+  sed -n '2,4p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+die() {
+  echo "e2e: $*" >&2
+  exit 2
+}
+
+# escape TEXT: TEXT as one line of a GitHub workflow command.
+escape() {
+  local s="$1"
+  s="${s//'%'/%25}"
+  s="${s//$'\r'/%0D}"
+  s="${s//$'\n'/%0A}"
+  printf '%s' "$s"
+}
+
+# annotate LEVEL STEP MESSAGE: an annotation on the run page, on GitHub only.
+annotate() {
+  [ "${GITHUB_ACTIONS:-}" = true ] || return 0
+  printf '::%s title=e2e %s::%s\n' "$1" "$2" "$(escape "$3")"
+}
+
+row() { ROWS+=("| $1 | $2 | ${3//|/\\|} |"); }
+
+pass() {
+  PASSED=$((PASSED + 1))
+  printf 'PASS %s: %s\n' "$1" "$2"
+  row PASS "$1" "$2"
+}
+
+fail() {
+  FAILED=$((FAILED + 1))
+  printf 'FAIL %s: %s\n' "$1" "$2"
+  annotate error "$1" "$2"
+  row FAIL "$1" "$2"
+}
+
+skip() {
+  SKIPPED=$((SKIPPED + 1))
+  printf 'SKIP %s: %s\n' "$1" "$2"
+  annotate notice "$1" "$2"
+  row SKIP "$1" "$2"
+}
+
+warn() {
+  printf 'WARN %s: %s\n' "$1" "$2"
+  annotate warning "$1" "$2"
+}
+
+# fail_change STEP MESSAGE: a check that changes the app failed, so the
+# later changes are skipped.
+fail_change() {
+  fail "$1" "$2"
+  BROKEN="${BROKEN:-$1}"
+}
+
+# can_change STEP: whether STEP may change the app (no change failed yet).
+can_change() {
+  [ -z "$BROKEN" ] && return 0
+  SKIPPED=$((SKIPPED + 1))
+  printf 'SKIP %s: not run, because %s failed\n' "$1" "$BROKEN"
+  row SKIP "$1" "not run, because $BROKEN failed"
+  return 1
+}
+
+contains() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
+
+# clean TEXT: TEXT without terminal colours and carriage returns.
+clean() { printf '%s' "$1" | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\r//g'; }
+
+first_line() { printf '%s\n' "$1" | sed -n '/[^[:space:]]/{p;q;}'; }
+
+last_line() { printf '%s\n' "$1" | sed '/^[[:space:]]*$/d' | tail -n 1; }
+
+# version_at_least VERSION MAJOR.MINOR: whether VERSION's major.minor is at
+# least MAJOR.MINOR (1.2.0-rc.1 counts as 1.2; "dev" as nothing).
+version_at_least() {
+  local v="${1#v}" want_major="${2%%.*}" want_minor="${2#*.}"
+  [[ "$v" =~ ^([0-9]+)\.([0-9]+)\. ]] || return 1
+  local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}"
+  [ "$major" -gt "$want_major" ] || { [ "$major" -eq "$want_major" ] && [ "$minor" -ge "$want_minor" ]; }
+}
+
+# days_until TIME: whole days from now (KX_E2E_NOW, in Unix seconds, for
+# tests) until the RFC 3339 TIME; -1 once it has passed.
+days_until() {
+  local end now
+  end="$(date -u -d "$1" +%s 2>/dev/null)" || return 1
+  now="${KX_E2E_NOW:-$(date -u +%s)}"
+  if [ "$end" -le "$now" ]; then
+    echo -1
+  else
+    echo $(((end - now) / 86400))
+  fi
+}
+
+json() { jq -r "$1" <<<"$OUT" 2>/dev/null; }
+
+# show STEP: print what kx printed for STEP, indented (and folded on GitHub).
+show() {
+  local f line
+  [ "${GITHUB_ACTIONS:-}" = true ] && printf '::group::kx output: %s\n' "$1"
+  for f in "$LOGS/$1.err" "$LOGS/$1.out"; do
+    [ -s "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      printf '    %s\n' "${line//"$KX_TOKEN"/***}"
+    done <"$f"
+  done
+  [ "${GITHUB_ACTIONS:-}" = true ] && echo '::endgroup::'
+  return 0
+}
+
+# kx_ci STEP ARG...: run the kx under test in the folder $HERE as "any
+# other CI" would, without a terminal. Sets RC, OUT (standard output) and
+# ERR (standard error).
+kx_ci() {
+  local step="$1"
+  shift
+  (cd "$HERE" && exec env -u GITHUB_ACTIONS -u GITLAB_CI -u BITBUCKET_BUILD_NUMBER CI=true \
+    KX_CONFIG_DIR="$WORK/config" timeout 15m "$KX" "$@") </dev/null >"$LOGS/$step.out" 2>"$LOGS/$step.err"
+  RC=$?
+  OUT="$(cat "$LOGS/$step.out")"
+  ERR="$(cat "$LOGS/$step.err")"
+  show "$step"
+}
+
+# A pseudo-terminal for kx: runs the command, copies what it prints, and
+# answers ANSWER once PROMPT has appeared. Exits with the command's code.
+PTY_PY='
+import os, pty, select, sys
+prompt, answer, argv = sys.argv[1].encode(), sys.argv[2].encode(), sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(argv[0], argv)
+seen, answered, status = b"", False, None
+while True:
+    try:
+        ready, _, _ = select.select([fd], [], [], 1.0)
+    except InterruptedError:
+        continue
+    if ready:
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            data = b""
+        if not data:
+            break
+        os.write(1, data)
+        if not answered:
+            seen = (seen + data)[-65536:]
+            if prompt in seen:
+                os.write(fd, answer + b"\n")
+                answered = True
+        continue
+    done, st = os.waitpid(pid, os.WNOHANG)
+    if done:
+        status = st
+        break
+if status is None:
+    _, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+'
+
+# kx_tty STEP ARG...: run the kx under test in the folder $HERE outside CI,
+# on a pseudo-terminal, answering "y" to kx's offer to write a Dockerfile.
+# Sets RC and OUT (everything kx printed, without colours).
+kx_tty() {
+  local step="$1"
+  shift
+  (cd "$HERE" && exec env -u GITHUB_ACTIONS -u GITLAB_CI -u BITBUCKET_BUILD_NUMBER -u CI TERM=dumb NO_COLOR=1 \
+    KX_CONFIG_DIR="$WORK/config" timeout 15m python3 -c "$PTY_PY" "$PROMPT" y "$KX" "$@") \
+    </dev/null >"$LOGS/$step.out" 2>"$LOGS/$step.err"
+  RC=$?
+  OUT="$(clean "$(cat "$LOGS/$step.out" "$LOGS/$step.err")")"
+  ERR=""
+  show "$step"
+}
+
+has_command() { "$KX" "$1" --help 2>/dev/null | grep -q "^  kx $1\( \|$\)"; }
+has_deploy_flag() { "$KX" deploy --help 2>/dev/null | grep -qE -- "^ +--$1 "; }
+
+# feature STEP WHAT PRESENT: whether to check a kx 1.2 feature. When the kx
+# under test lacks it, prints SKIP (older than 1.2) or FAIL (1.2 or newer).
+feature() {
+  [ "$3" = yes ] && return 0
+  if version_at_least "$KX_VERSION" "$FEATURES_SINCE"; then
+    fail "$1" "kx $KX_VERSION has no $2, which kx $FEATURES_SINCE added"
+  else
+    skip "$1" "kx $KX_VERSION has no $2 (kx $FEATURES_SINCE added it), so this check is skipped"
+  fi
+  return 1
+}
+
+# fetch URL: GET URL; sets CODE and BODY.
+fetch() {
+  local f="$WORK/body"
+  : >"$f"
+  CODE="$(curl -sS --max-time 20 -o "$f" -w '%{http_code}' "$1" 2>/dev/null)" || CODE=000
+  BODY="$(cat "$f")"
+}
+
+# serves URL TEXT [absent]: wait until URL answers 200 with TEXT in its page
+# (or, with "absent", without it).
+serves() {
+  local i
+  for ((i = 1; i <= POLL_TRIES; i++)); do
+    fetch "$1"
+    if [ "$CODE" = 200 ]; then
+      if [ "${3:-}" = absent ]; then ! contains "$BODY" "$2" && return 0; else contains "$BODY" "$2" && return 0; fi
+    fi
+    [ "$i" -lt "$POLL_TRIES" ] && sleep "$POLL_SECONDS"
+  done
+  return 1
+}
+
+# live STEP TEXT: the app's URL serves the page with TEXT.
+live() {
+  if [ -z "$APP_URL" ]; then
+    fail_change "$1" "kx gave no URL for $APP"
+  elif serves "$APP_URL" "$2"; then
+    pass "$1" "$APP_URL answers 200 with the page this run deployed"
+  else
+    fail_change "$1" "$APP_URL answered $CODE without the page this run deployed (\"$2\")"
+  fi
+}
+
+# git_repo DIR: make DIR a git repository with one commit of what's in it.
+git_repo() {
+  git -C "$1" init -q &&
+    git -C "$1" add -A &&
+    git -C "$1" -c user.name="kx e2e" -c user.email=kx-e2e@example.invalid commit -q -m "kx e2e $RUN"
+}
+
+setup() {
+  KX="${1:-}"
+  [ -n "$KX" ] || usage
+  [ -x "$KX" ] || die "$KX isn't a kx this script can run."
+  KX="$(cd "$(dirname "$KX")" && pwd -P)/$(basename "$KX")"
+  [ -n "${KX_TOKEN:-}" ] || die "KX_TOKEN is empty. Set it to the e2e token (the KX_E2E_TOKEN secret)."
+  APP="${KX_E2E_APP:-}"
+  [ -n "$APP" ] || die "KX_E2E_APP is empty. Set it to the e2e app's name."
+  RUN="${KX_E2E_RUN:-}"
+  if [ -z "$RUN" ]; then
+    if [ -n "${GITHUB_RUN_ID:-}" ]; then RUN="$GITHUB_RUN_ID.${GITHUB_RUN_ATTEMPT:-1}"; else RUN="$(date -u +%s)"; fi
+  fi
+  [[ "$RUN" =~ ^[1-9][0-9]*(\.[1-9][0-9]*)*$ ]] || die "KX_E2E_RUN must be numbers without leading zeros, joined by dots, like 123.1."
+  WORK="${KX_E2E_WORK:-$(mktemp -d)}"
+  mkdir -p "$WORK/logs" "$WORK/config" || die "can't create $WORK"
+  WORK="$(cd "$WORK" && pwd -P)"
+  LOGS="$WORK/logs"
+  HERE="$WORK"
+  TIMEOUT="${KX_E2E_TIMEOUT:-8m}"
+  BASE_IMAGE="${KX_E2E_BASE_IMAGE:-nginx/nginx-unprivileged:1.30-alpine}"
+  POLL_TRIES="${KX_E2E_POLL_TRIES:-18}"
+  POLL_SECONDS="${KX_E2E_POLL_SECONDS:-5}"
+  REPOSITORY="$APP-repository"
+  VERSION_TAG="v0.0.0-e2e.$RUN"
+  MARK="kx-e2e-$RUN"
+  ORG="${KX_ORG:-}"
+  APP_URL=""
+  GENERATED=no
+  BUILD_MARK="$MARK build"
+  GEN_MARK="$MARK generated"
+  KX_VERSION=unknown
+  HAS_ENV=no HAS_SCALE=no HAS_TAG=no HAS_REPOSITORY=no
+  has_command env && HAS_ENV=yes
+  has_command scale && HAS_SCALE=yes
+  has_deploy_flag tag && HAS_TAG=yes
+  has_deploy_flag repository && HAS_REPOSITORY=yes
+}
+
+check_version() {
+  kx_ci version version --json
+  KX_VERSION="$(json '.version // empty')"
+  if [ "$RC" -ne 0 ] || [ -z "$KX_VERSION" ]; then
+    fail version "kx version --json exited $RC without a version"
+    return 1
+  fi
+  pass version "kx $KX_VERSION ($(json '.commit // "unknown commit"')): kx env $HAS_ENV, kx scale $HAS_SCALE, version tags $HAS_TAG, --repository $HAS_REPOSITORY"
+}
+
+check_token() {
+  kx_ci whoami whoami --json
+  if [ "$RC" -ne 0 ]; then
+    fail_change token "kx whoami exited $RC: $(first_line "$ERR")"
+    return
+  fi
+  local org source expires ended days
+  org="$(json '.orgs[0].org // empty')"
+  source="$(json '.orgs[0].source // empty')"
+  expires="$(json '.orgs[0].expires_at // empty')"
+  ended="$(json '.orgs[0].ended // false')"
+  if [ "$source" != env ]; then
+    fail_change token "kx didn't use KX_TOKEN (its token came from: ${source:-nowhere})"
+    return
+  fi
+  if [ -n "${KX_ORG:-}" ] && [ "$org" != "$KX_ORG" ]; then
+    fail_change token "KX_TOKEN is for $org, not $KX_ORG"
+    return
+  fi
+  ORG="$org"
+  if [ -z "$expires" ]; then
+    pass token "KX_TOKEN works for $org and never expires"
+    return
+  fi
+  if ! days="$(days_until "$expires")"; then
+    fail token "kx whoami gave an expiry that isn't a time: $expires"
+    return
+  fi
+  if [ "$ended" = true ] || [ "$days" -lt 0 ]; then
+    fail_change token "KX_TOKEN expired on ${expires%%T*}. A person must make a new one in the dashboard and save it as the KX_E2E_TOKEN secret (docs/RELEASING.md, \"The e2e token\")."
+    return
+  fi
+  if [ "$days" -lt "$WARN_DAYS" ]; then
+    warn token "KX_TOKEN expires on ${expires%%T*}, in $days days. A person must make a new one in the dashboard and save it as the KX_E2E_TOKEN secret (docs/RELEASING.md, \"The e2e token\")."
+  fi
+  pass token "KX_TOKEN works for $org and expires on ${expires%%T*}, in $days days"
+}
+
+check_mistyped_command() {
+  kx_ci typo deplyo
+  if [ "$RC" -eq 2 ] && contains "$ERR" "Did you mean: kx deploy" && [ -z "$OUT" ]; then
+    pass mistyped-command "kx deplyo exits 2 and suggests kx deploy"
+  else
+    fail mistyped-command "kx deplyo exited $RC; want 2, nothing on standard output and \"Did you mean: kx deploy\" on standard error"
+  fi
+}
+
+check_secret() {
+  local rc1 leaked=no
+  kx_ci secret env "API_KEY=$SECRET"
+  rc1=$RC
+  contains "$OUT$ERR" "$SECRET" && leaked=yes
+  kx_ci secret-json env "API_KEY=$SECRET" --json
+  contains "$OUT$ERR" "$SECRET" && leaked=yes
+  if [ "$leaked" = yes ]; then
+    fail secret-not-echoed "kx printed the value of kx env API_KEY=$SECRET"
+  elif [ "$rc1" -ne 2 ] || [ "$RC" -ne 2 ]; then
+    fail secret-not-echoed "kx env API_KEY=$SECRET exited $rc1 (with --json: $RC); want 2"
+  else
+    pass secret-not-echoed "kx env API_KEY=$SECRET exits 2 and never prints the value, also with --json"
+  fi
+}
+
+check_quota() {
+  can_change quota || return
+  kx_ci status-before status --app "$APP" --json
+  if [ "$RC" -ne 0 ] || [ "$(json .app)" != "$APP" ]; then
+    fail_change quota "kx status --app $APP exited $RC: $(first_line "$ERR")"
+    return
+  fi
+  APP_URL="$(json '.url // empty')"
+  local live used limit needed=2
+  live="$(json '.live_version // 0')"
+  [ "$HAS_ENV" = yes ] && needed=$((needed + 2))
+  [ "$HAS_SCALE" = yes ] && needed=$((needed + 2))
+  # Writing a Dockerfile came with kx 1.2's other features.
+  { [ "$HAS_ENV" = yes ] || version_at_least "$KX_VERSION" "$FEATURES_SINCE"; } && needed=$((needed + 1))
+  used="$(json '.deploys_today.used // 0')"
+  limit="$(json '.deploys_today.limit // 0')"
+  if [ "$limit" -gt 0 ] && [ $((limit - used)) -lt "$needed" ]; then
+    fail_change quota "only $((limit - used)) of $limit deploys are left today in ${ORG:-the organization}; this run needs $needed"
+    return
+  fi
+  if [ "$limit" -gt 0 ]; then
+    pass quota "$APP is live at v$live; $((limit - used)) of $limit deploys left today, and this run makes up to $needed"
+  else
+    pass quota "$APP is live at v$live, with no daily deploy limit"
+  fi
+}
+
+check_no_dockerfile_in_ci() {
+  SITE="$WORK/site"
+  mkdir -p "$SITE"
+  printf '<!doctype html>\n<title>kx e2e</title>\n<p>%s</p>\n' "$GEN_MARK" >"$SITE/index.html"
+  if ! git_repo "$SITE"; then
+    fail no-dockerfile-in-ci "couldn't make a git repository for the site"
+    return
+  fi
+  HERE="$SITE"
+  kx_ci no-dockerfile deploy --app "$APP" --timeout "$TIMEOUT"
+  if [ "$RC" -eq 2 ] && contains "$ERR" Dockerfile && [ ! -e "$SITE/Dockerfile" ]; then
+    pass no-dockerfile-in-ci "kx deploy in CI, in a folder without a Dockerfile, exits 2 without asking or writing one"
+  else
+    fail no-dockerfile-in-ci "kx deploy in CI, in a folder without a Dockerfile, exited $RC; want 2, a line about the Dockerfile, and no Dockerfile written"
+  fi
+}
+
+check_generate() {
+  can_change generate || return
+  HERE="$SITE"
+  kx_tty generate deploy --app "$APP" --timeout "$TIMEOUT"
+  if ! contains "$OUT" "$PROMPT" && [ ! -e "$SITE/Dockerfile" ] && [ "$RC" -eq 2 ]; then
+    feature generate "offer to write a Dockerfile" no
+    return
+  fi
+  if [ "$RC" -ne 0 ]; then
+    fail_change generate "kx deploy on a terminal, in a folder without a Dockerfile, exited $RC: $(last_line "$OUT")"
+    return
+  fi
+  if ! grep -q '^FROM ' "$SITE/Dockerfile" 2>/dev/null; then
+    fail_change generate "kx deploy exited 0 but wrote no Dockerfile in the site's folder"
+    return
+  fi
+  GENERATED=yes
+  pass generate "kx deploy offered to write a Dockerfile ($(grep -m 1 '^FROM ' "$SITE/Dockerfile")), wrote it and deployed the site"
+  live generate-live "$GEN_MARK"
+}
+
+check_deploy() {
+  can_change deploy || return
+  BUILD="$WORK/build"
+  mkdir -p "$BUILD"
+  printf 'FROM %s\nCOPY index.html /usr/share/nginx/html/index.html\nEXPOSE 8080\n' "$BASE_IMAGE" >"$BUILD/Dockerfile"
+  printf '<!doctype html>\n<title>kx e2e</title>\n<p>%s</p>\n' "$BUILD_MARK" >"$BUILD/index.html"
+  if ! git_repo "$BUILD" || ! git -C "$BUILD" -c user.name="kx e2e" -c user.email=kx-e2e@example.invalid tag -a "$VERSION_TAG" -m "kx e2e $RUN"; then
+    fail_change deploy "couldn't make a tagged git repository to build"
+    return
+  fi
+  local args=(deploy --app "$APP" --json --timeout "$TIMEOUT") repo="$APP"
+  if [ "$HAS_REPOSITORY" = yes ]; then
+    args+=(--repository "$REPOSITORY")
+    repo="$REPOSITORY"
+  fi
+  HERE="$BUILD"
+  kx_ci deploy "${args[@]}"
+  if [ "$RC" -ne 0 ]; then
+    fail_change deploy "kx deploy exited $RC: $(first_line "$ERR")"
+    return
+  fi
+  local version image
+  version="$(json '.version // 0')"
+  image="$(json '.image // empty')"
+  APP_URL="$(json '.url // empty')"
+  if [ "$(json .app)" != "$APP" ] || ! [ "$version" -gt 0 ] 2>/dev/null || [[ "$APP_URL" != https://* ]] || [ -z "$(json '.deployment_id // empty')" ]; then
+    fail_change deploy "kx deploy --json printed no app, version, https URL or deployment ID: $(first_line "$OUT")"
+    return
+  fi
+  if ! [[ "$image" =~ /${ORG}/${repo}@sha256:[0-9a-f]{64}$ ]]; then
+    fail_change deploy "kx deploy deployed $image, not an image of $ORG/$repo by digest"
+    return
+  fi
+  pass deploy "kx deploy built the Dockerfile, pushed $image and v$version is live"
+  if feature repository "--repository" "$HAS_REPOSITORY"; then
+    pass repository "kx deploy --repository $REPOSITORY pushed to $ORG/$REPOSITORY"
+  fi
+  if feature version-tag "version tags" "$HAS_TAG"; then
+    local want="${VERSION_TAG#v}" commit
+    commit="$(git -C "$BUILD" rev-parse HEAD | cut -c1-12)"
+    if [ "$(json .version_tag)" = "$want" ] && [ "$(json '.tags[0]')" = "$commit" ] &&
+      [ "$(jq -r --arg t "$want" 'any(.tags[]; . == $t)' <<<"$OUT" 2>/dev/null)" = true ]; then
+      pass version-tag "the image was pushed as $commit and as $want, from the git tag $VERSION_TAG"
+    else
+      fail version-tag "the commit's git tag is $VERSION_TAG, but kx deploy --json says tags $(json -c '.tags' 2>/dev/null) and version_tag \"$(json .version_tag)\"; want $commit and $want"
+    fi
+  fi
+  live deploy-live "$BUILD_MARK"
+}
+
+check_env() {
+  feature env "kx env" "$HAS_ENV" || return
+  HERE="$WORK"
+  local value
+  value="e2e-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  can_change env-set || return
+  kx_ci env-set env set "$E2E_VAR=$value" --app "$APP" --json --timeout "$TIMEOUT"
+  if contains "$OUT$ERR" "$value"; then
+    fail_change env-set "kx env set printed the variable's value"
+    return
+  fi
+  if [ "$RC" -ne 0 ] || [ "$(json .saved)" != true ] || [ "$(json .deployed)" != true ]; then
+    fail_change env-set "kx env set $E2E_VAR=... exited $RC (saved: $(json .saved), deployed: $(json .deployed)): $(first_line "$ERR")"
+    return
+  fi
+  pass env-set "kx env set $E2E_VAR=... saved it and deployed v$(json .version), without printing the value"
+  kx_ci env-list env list --app "$APP" --json
+  if [ "$RC" -eq 0 ] && [ "$(jq -r --arg n "$E2E_VAR" 'any(.names[]; . == $n)' <<<"$OUT" 2>/dev/null)" = true ] &&
+    [ "$(json .values_hidden)" = true ] && ! contains "$OUT$ERR" "$value"; then
+    pass env-list "kx env list --json names $E2E_VAR and hides the values"
+  else
+    fail env-list "kx env list --json exited $RC; want $E2E_VAR among the names, values_hidden true and no value"
+  fi
+  can_change env-unset || return
+  kx_ci env-unset env unset "$E2E_VAR" --app "$APP" --json --timeout "$TIMEOUT"
+  if [ "$RC" -ne 0 ] || [ "$(json .saved)" != true ] || [ "$(json .deployed)" != true ]; then
+    fail_change env-unset "kx env unset $E2E_VAR exited $RC (saved: $(json .saved), deployed: $(json .deployed)): $(first_line "$ERR")"
+    return
+  fi
+  kx_ci env-list-after env list --app "$APP" --json
+  if [ "$RC" -ne 0 ] || [ "$(jq -r --arg n "$E2E_VAR" 'any(.names[]; . == $n)' <<<"$OUT" 2>/dev/null)" != false ]; then
+    fail_change env-unset "after kx env unset, kx env list --json exited $RC and still names $E2E_VAR"
+    return
+  fi
+  pass env-unset "kx env unset $E2E_VAR removed it and deployed"
+}
+
+# replicas: sets REPLICAS to the replicas kx status says the app runs (or
+# is starting).
+replicas() {
+  kx_ci status-replicas status --app "$APP" --json
+  REPLICAS="$(json '.replicas.desired // .replicas.total // empty')"
+}
+
+check_scale() {
+  feature scale "kx scale" "$HAS_SCALE" || return
+  HERE="$WORK"
+  local n i got
+  for n in 2 1; do
+    can_change "scale-$n" || return
+    kx_ci "scale-$n" scale "$n" --app "$APP" --timeout "$TIMEOUT"
+    if [ "$RC" -ne 0 ]; then
+      fail_change "scale-$n" "kx scale $n exited $RC: $(first_line "$ERR")"
+      return
+    fi
+    if [ "$OUT" != "$APP_URL" ]; then
+      fail_change "scale-$n" "standard output should be only the URL $APP_URL; it was: $(printf '%s' "$OUT" | tr '\n' ' ')"
+      return
+    fi
+    got=""
+    for ((i = 1; i <= POLL_TRIES; i++)); do
+      replicas
+      got="$REPLICAS"
+      [ "$got" = "$n" ] && break
+      [ "$i" -lt "$POLL_TRIES" ] && sleep "$POLL_SECONDS"
+    done
+    if [ "$got" != "$n" ]; then
+      fail_change "scale-$n" "after kx scale $n, kx status --json says ${got:-no} replicas"
+      return
+    fi
+    pass "scale-$n" "kx scale $n deployed, printed only the URL, and $APP runs $n replicas"
+  done
+}
+
+check_rollback() {
+  can_change rollback || return
+  HERE="$WORK"
+  kx_ci status-before-rollback status --app "$APP" --json
+  ROLLED_FROM="$(json '.live_version // 0')"
+  kx_ci rollback rollback --yes --app "$APP"
+  if [ "$RC" -ne 0 ]; then
+    fail_change rollback "kx rollback --yes exited $RC: $(first_line "$ERR")"
+    return
+  fi
+  if [ "$OUT" != "$APP_URL" ]; then
+    fail_change rollback "standard output should be only the URL $APP_URL; it was: $(printf '%s' "$OUT" | tr '\n' ' ')"
+    return
+  fi
+  if [ "$GENERATED" = yes ]; then
+    if serves "$APP_URL" "$GEN_MARK"; then
+      pass rollback "kx rollback --yes put the generated site back as a new version, and printed only the URL"
+    else
+      fail_change rollback "after kx rollback, $APP_URL answered $CODE without the generated site this run deployed before"
+    fi
+  elif serves "$APP_URL" "$BUILD_MARK" absent; then
+    pass rollback "kx rollback --yes put the version before this run's build back, and printed only the URL"
+  else
+    fail_change rollback "after kx rollback, $APP_URL answered $CODE and still serves this run's build"
+  fi
+}
+
+check_status() {
+  HERE="$WORK"
+  kx_ci status status --app "$APP" --json
+  local live
+  live="$(json '.live_version // 0')"
+  if [ "$RC" -eq 0 ] && [ "$(json .app)" = "$APP" ] && [ "$live" -gt "${ROLLED_FROM:-0}" ] 2>/dev/null && [ "$(json .url)" = "$APP_URL" ]; then
+    pass status "kx status --json: $APP is live at v$live, $APP_URL"
+  else
+    fail status "kx status --json exited $RC: app $(json .app), live v$live (want newer than v${ROLLED_FROM:-0}), URL $(json .url) (want $APP_URL)"
+  fi
+}
+
+check_logs() {
+  HERE="$WORK"
+  if [ -z "$APP_URL" ]; then
+    fail logs "there's no URL to send a request to"
+    return
+  fi
+  local path="$MARK-logs" i tries=$((POLL_TRIES + POLL_TRIES / 2))
+  fetch "$APP_URL/$path"
+  for ((i = 1; i <= tries; i++)); do
+    kx_ci logs logs --app "$APP" --since 15m
+    if [ "$RC" -ne 0 ]; then
+      fail logs "kx logs exited $RC: $(first_line "$ERR")"
+      return
+    fi
+    if contains "$OUT" "/$path"; then
+      pass logs "kx logs shows the request this run sent to /$path"
+      return
+    fi
+    [ "$i" -lt "$tries" ] && sleep "$POLL_SECONDS"
+  done
+  fail logs "kx logs exited 0 but never showed the request this run sent to /$path"
+}
+
+finish() {
+  printf '\ne2e: %d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      printf '### kx e2e: %s\n\n' "$1"
+      printf '%d passed, %d failed, %d skipped.\n\n| Result | Check | What happened |\n|---|---|---|\n' "$PASSED" "$FAILED" "$SKIPPED"
+      printf '%s\n' "${ROWS[@]}"
+    } >>"$GITHUB_STEP_SUMMARY"
+  fi
+  [ "$FAILED" -eq 0 ]
+}
+
+run() {
+  setup "$@"
+  echo "kx e2e run $RUN: $KX against $APP"
+  if check_version; then
+    check_token
+    check_mistyped_command
+    check_secret
+    check_quota
+    check_no_dockerfile_in_ci
+    check_generate
+    check_deploy
+    check_env
+    check_scale
+    check_rollback
+    check_status
+    check_logs
+  fi
+  finish "run $RUN against $APP"
+}
+
+# cleanup: whatever the run got to, leave the app live, with one replica and
+# without the e2e variable.
+cleanup() {
+  setup "$@"
+  echo "kx e2e cleanup: $APP"
+  local changed=""
+  if [ "$HAS_ENV" = yes ]; then
+    kx_ci cleanup-env env list --app "$APP" --json
+    if [ "$RC" -ne 0 ]; then
+      fail cleanup-env "kx env list exited $RC: $(first_line "$ERR")"
+    elif [ "$(jq -r --arg n "$E2E_VAR" 'any(.names[]; . == $n)' <<<"$OUT" 2>/dev/null)" = true ]; then
+      kx_ci cleanup-unset env unset "$E2E_VAR" --app "$APP" --timeout "$TIMEOUT"
+      if [ "$RC" -eq 0 ]; then changed+="removed $E2E_VAR; "; else fail cleanup-env "kx env unset $E2E_VAR exited $RC: $(first_line "$ERR")"; fi
+    fi
+  fi
+  if [ "$HAS_SCALE" = yes ]; then
+    local n
+    replicas
+    n="$REPLICAS"
+    if [ "$RC" -ne 0 ]; then
+      fail cleanup-scale "kx status exited $RC: $(first_line "$ERR")"
+    elif [ -n "$n" ] && [ "$n" != 1 ]; then
+      kx_ci cleanup-scale scale 1 --app "$APP" --timeout "$TIMEOUT"
+      if [ "$RC" -eq 0 ]; then changed+="scaled from $n to 1; "; else fail cleanup-scale "kx scale 1 exited $RC: $(first_line "$ERR")"; fi
+    fi
+  fi
+  kx_ci cleanup-status status --app "$APP" --json
+  local live
+  live="$(json '.live_version // 0')"
+  if [ "$RC" -eq 0 ] && [ "$live" -gt 0 ] 2>/dev/null; then
+    pass cleanup "$APP is live at v$live ($(json '.url // "no URL"')), ${changed:-nothing needed changing}"
+  else
+    fail cleanup "kx status exited $RC and shows no live version of $APP; deploy it from the dashboard"
+  fi
+  finish "cleanup of $APP"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  case "${1:-}" in
+    run) shift && run "$@" ;;
+    cleanup) shift && cleanup "$@" ;;
+    *) usage ;;
+  esac
+fi

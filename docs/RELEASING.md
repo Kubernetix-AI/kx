@@ -1,8 +1,9 @@
 # Releasing kx
 
-kx is released by pushing a tag. The [release workflow](../.github/workflows/release.yml) builds
-the binaries on GitHub, attests them, publishes them and checks what it published. Nothing is
-built or uploaded from a laptop.
+kx is released by pushing a tag. The [release workflow](../.github/workflows/release.yml) checks
+the tagged commit against the real Kubernetix, builds the binaries on GitHub, attests them,
+publishes them and checks what it published. Nothing is built or uploaded from a laptop, and
+nothing is published unless [the e2e gate](#the-e2e-gate) passes.
 
 ## Versions
 
@@ -90,10 +91,88 @@ when):
 gh workflow run ci.yml --repo Kubernetix-AI/kx --ref main
 ```
 
+## The e2e gate
+
+The [E2E workflow](../.github/workflows/e2e.yml) builds kx from the commit under test and runs
+[`scripts/e2e.sh`](../scripts/e2e.sh) against the real Kubernetix
+(`https://platform.kubernetix.ai`). It runs by itself on every push to `main`, on pull requests
+from this repository's own branches, and in the release workflow, on the tagged commit, before
+anything is built. To run it by hand: `gh workflow run e2e.yml --repo Kubernetix-AI/kx --ref <branch>`.
+
+It uses the app `kx-ci-e2e` in the organization `e2e-gi42`, which already exists (API tokens
+can't create or delete apps, so the e2e never does), and checks, with exit codes and output:
+
+- `kx version`, and `kx whoami` with the token (see [The e2e token](#the-e2e-token));
+- a mistyped command exits 2 and suggests the right one; `kx env API_KEY=s3cr3t` exits 2 and
+  never prints `s3cr3t`, also with `--json`;
+- `kx deploy` in CI in a folder without a Dockerfile exits 2 without asking, and, on a terminal
+  outside CI (a pseudo-terminal), offers to write one for a static `index.html`, writes it and
+  deploys it (kx writes a Dockerfile only where a person sees it: there is no option for CI);
+- `kx deploy --json` of a small Dockerfile in a git repository tagged `v0.0.0-e2e.<run>`: the
+  image is pushed by digest, also under the version tag `0.0.0-e2e.<run>`, to the repository
+  `--repository kx-ci-e2e-repository`, and the app's URL serves it;
+- `kx env set` and `kx env unset` (the value is never printed; `kx env list` hides values),
+  `kx scale 2` and `kx scale 1` (standard output is only the URL);
+- `kx rollback --yes` puts the earlier site back, `kx status --json` shows it, and `kx logs`
+  shows a request the run sent to the app.
+
+Each check prints a `PASS`, `FAIL` or `SKIP` line saying what happened, and the job summary
+has the table. kx runs as "any other CI" (`CI=true`), so pull request runs deploy too: on
+GitHub Actions, kx skips pull request runs on purpose. The checks for what kx 1.2 added (`kx
+env`, `kx scale`, version tags, `--repository`, writing a Dockerfile) are skipped with a notice
+for a kx older than 1.2, and fail for a kx 1.2 or newer that lacks them. Whatever happened, the
+last step leaves the app live, with one replica and without the e2e variable.
+
+- **One run at a time.** The app is shared, so e2e runs wait for each other (concurrency group
+  `kx-e2e-platform`). GitHub keeps only one run waiting and cancels an older waiting one: re-run
+  a run (or a release's e2e job) that shows as cancelled. The Action's e2e in
+  Kubernetix-AI/deploy uses the same group name, but GitHub keeps groups per repository, so a
+  kx run and an Action run can overlap on the app and one of them can fail; re-run it.
+- **Forks and Dependabot.** Pull requests from forks don't run it, since they get no secrets.
+  Dependabot's pull requests get no Actions secrets either: their run says so in a notice and
+  passes, and the push to `main` after the merge runs the e2e.
+- **When it fails**, the FAIL line says which check and why. If Kubernetix itself was down,
+  re-run the failed jobs once it's back. If kx is wrong, fix it on `main`. In a release, a
+  failed e2e stops the release before anything is built: re-run the failed jobs, or tag the
+  next patch once the fix is on `main`.
+
+### The e2e token
+
+Both repositories (Kubernetix-AI/kx and Kubernetix-AI/deploy) have the repository secret
+`KX_E2E_TOKEN` and the variables `KX_E2E_APP` (`kx-ci-e2e`) and `KX_E2E_ORG` (`e2e-gi42`). The
+token is an API token limited to the app `kx-ci-e2e`, with Deploy, Read, Push images and
+Configure. The one in use expires on 27 February 2027; the e2e's `token` line shows the date.
+
+From 14 days before the token expires, every e2e run shows a warning, "KX_TOKEN expires on
+...", and once it has expired every run fails, releases included. Only a person can make a
+token (API tokens can't), so CI never rotates it. To rotate it, someone who can manage
+`e2e-gi42`'s tokens:
+
+1. In the dashboard, opens **Settings → API tokens**, creates a token limited to the app
+   `kx-ci-e2e` with Deploy, Read, Push images and Configure, and copies it.
+2. Saves it in both repositories, pasting it at the prompt so it never reaches the command line
+   or the shell history:
+
+   ```sh
+   gh secret set KX_E2E_TOKEN --repo Kubernetix-AI/kx
+   gh secret set KX_E2E_TOKEN --repo Kubernetix-AI/deploy
+   ```
+
+3. Runs the E2E workflow in both repositories; in kx's run, the `token` line shows the new
+   date:
+
+   ```sh
+   gh workflow run e2e.yml --repo Kubernetix-AI/kx --ref main
+   gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main
+   ```
+
+4. Revokes the old token in the dashboard, and updates the date above.
+
 ## Release checklist
 
 1. **CI is green on `main`.** The commit you release must be on `main` and its "CI" check must
-   have passed. The release workflow refuses a tag that points anywhere else.
+   have passed. The release workflow refuses a tag that points anywhere else. The E2E workflow
+   should have passed there too; the release runs it again on the tagged commit.
 2. **Choose the version** using the table above. The version comes only from the tag; there is
    no version to edit in the code.
 3. **Tag `main`** with an annotated tag (the workflow refuses lightweight tags):
@@ -110,16 +189,23 @@ gh workflow run ci.yml --repo Kubernetix-AI/kx --ref main
    one release tag at a time and wait for its run: GitHub keeps only one release run waiting
    behind the running one, so a third tag pushed meanwhile cancels the waiting run. Re-run any
    release run that shows as cancelled.
-4. **Watch the Release workflow** in the Actions tab. It runs three jobs:
+4. **Watch the Release workflow** in the Actions tab. It runs four jobs:
    - *Check the tag and run the tests*: the tag is `vX.Y.Z` or `vX.Y.Z-rc.N`, annotated and on
      `main`; `go mod verify`, `go vet` and `go test -race` pass.
+   - *Check kx against Kubernetix*: [the e2e gate](#the-e2e-gate), with kx built from the tagged
+     commit. Nothing is built or published unless it passes. If it shows as cancelled (another
+     e2e run started waiting), re-run it.
    - *Build, attest and publish*: goreleaser builds the six archives and `checksums.txt`
      reproducibly and uploads them to a draft release; the files are checked against the
      contract; every file gets a build provenance attestation; then the draft is published.
      The release is never public before its files are attested.
    - *Verify the published release*: downloads the files from the public URLs, checks
      `sha256sum -c`, the archive contents and `kx version`, verifies every attestation, and for
-     a stable release checks that `releases/latest` now leads to it.
+     a stable release checks that `releases/latest` now leads to it. Then it installs kx with
+     `curl -fsSL https://platform.kubernetix.ai/install.sh | sh` in a clean home folder, with
+     `KX_VERSION` set to the release and, for a stable release, also without it (trying for up
+     to 3 minutes while GitHub's latest release catches up), and checks that `kx version` prints
+     the release's version ([`scripts/check-install.sh`](../scripts/check-install.sh)).
 5. **Verify it yourself** on your own computer:
 
    ```sh
@@ -136,8 +222,16 @@ gh workflow run ci.yml --repo Kubernetix-AI/kx --ref main
 
 6. **Publish the Action.** In a clone of `Kubernetix-AI/deploy`, run
    `scripts/publish-action.sh 1.2.3` and read its dry run, then run it again with `--push`. It
-   commits the release's checksums to the Action, makes the Action use this kx by default, tags
-   the Action and moves its major tag. See that repository's `docs/RELEASING.md`.
+   commits the release's checksums to the Action, makes the Action use this kx by default and
+   tags the Action `v1.2.3`, but leaves `v1` where it is. Then run the Action's post-publish
+   smoke, and move `v1` only once it passes:
+
+   ```sh
+   gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=v1.2.3
+   scripts/publish-action.sh --move-major --push 1.2.3    # refuses until the smoke passed
+   ```
+
+   See that repository's `docs/RELEASING.md`, "Releasing".
 
 ## Release candidates
 
@@ -192,8 +286,9 @@ If a release is bad, work in this order, so that nobody is left with a broken de
    and its `v1` points there. In the `deploy` repository, either move `v1` back to the previous
    good Action release (its `docs/RELEASING.md`, "Moving the major tag"), or publish the
    previous good kx under a new Action version:
-   `scripts/publish-action.sh --push --action-version 1.2.4 1.2.2`.
-   Workflows on `@v1` use it from their next run.
+   `scripts/publish-action.sh --push --action-version 1.2.4 1.2.2`, run its post-publish smoke
+   and move `v1` to it with `scripts/publish-action.sh --move-major --push 1.2.4`. Workflows on
+   `@v1` use it from their next run.
 2. **Stop the install scripts installing it.** Mark the previous good release as "latest", and
    say in the bad release's notes that it is withdrawn and which version to use instead:
 

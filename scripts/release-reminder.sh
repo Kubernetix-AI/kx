@@ -317,7 +317,13 @@ scripts/publish-action.sh $args
 scripts/publish-action.sh --push $args
 \`\`\`
 
-Then check it (step 4): CI's "Install every pinned kx" job, and a workflow that uses \`Kubernetix-AI/deploy@v1\` in a scratch repository.
+That publishes \`v$NEXT\` but doesn't move the major tag. Then (steps 4 to 6): wait for CI and E2E to pass on main, run the post-publish smoke and wait for it to pass, and only then move the major tag:
+
+\`\`\`sh
+gh workflow run e2e.yml --repo $REPO --ref main -f action-ref=v$NEXT
+scripts/publish-action.sh --move-major $NEXT
+scripts/publish-action.sh --move-major --push $NEXT
+\`\`\`
 EOF
   fi
 }

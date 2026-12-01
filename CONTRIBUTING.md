@@ -20,6 +20,9 @@ make fuzz      # each fuzz test for 30 s (FUZZTIME=2m make fuzz for longer)
 Tests never touch the network or your real settings: the API is an `httptest` server, kx's
 settings live in a temporary `KX_CONFIG_DIR`, and external programs are fakes on `PATH`.
 
+CI also runs kx against the real Kubernetix (the E2E workflow; see `docs/RELEASING.md`, "The
+e2e gate"). Its script's own tests run against a fake kx: `scripts/e2e.test.sh`.
+
 Command output is checked against golden files in `cmd/testdata/`. After an intended change
 to what a command prints, regenerate them and review the diff:
 
