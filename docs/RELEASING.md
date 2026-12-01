@@ -140,9 +140,8 @@ when a run stopped half-way.
   `kx rollback`), or 3 times with a kx older than 1.2, and an Action e2e twice. Before
   deploying, the run checks `kx status` for the deploys left today and fails at once, saying
   so, when too few are left; at the end it prints the deploys it made and how many are left.
-- **Forks and Dependabot.** Pull requests from forks don't run it, since they get no secrets.
-  Dependabot's pull requests get no Actions secrets either: their run says so in a notice and
-  passes, and the next release checks what they changed.
+- **Forks and Dependabot.** Pull requests from forks and from Dependabot skip the e2e job:
+  neither gets Actions secrets. The next release checks what they changed.
 - **When it fails**, the FAIL line says which check and why. If Kubernetix itself was down,
   re-run the failed jobs once it's back. If kx is wrong, fix it on `main`. In a release, a
   failed e2e stops the release before anything is built: re-run the failed jobs, or tag the
