@@ -548,6 +548,78 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
+func TestConfirmYes(t *testing.T) {
+	// Enter alone is yes; input that ends without an answer is no.
+	for in, want := range map[string]bool{"\n": true, "y\n": true, "Yes\n": true, "n\n": false, "NO\n": false, "maybe\n": false, "": false} {
+		p, _, errw := newTest(in)
+		p.InTTY, p.TTY = true, true
+		got, err := p.ConfirmYes(context.Background(), "Create one now?")
+		if err != nil || got != want {
+			t.Errorf("ConfirmYes(%q) = %v, %v", in, got, err)
+		}
+		if !strings.HasPrefix(errw.String(), "Create one now? [Y/n] ") {
+			t.Errorf("prompt = %q", errw.String())
+		}
+	}
+	p, _, _ := newTest("\n")
+	if _, err := p.ConfirmYes(context.Background(), "Create one now?"); !errors.Is(err, ErrNoTTY) {
+		t.Fatalf("without a terminal: %v, want ErrNoTTY", err)
+	}
+}
+
+func TestAsk(t *testing.T) {
+	// Enter alone takes the default; an answer is trimmed; input that ends
+	// without one gives ErrNoChoice.
+	tests := []struct {
+		in, def, want string
+		err           error
+		prompt        string
+	}{
+		{"\n", "8080", "8080", nil, "Which port does your app listen on? [8080] "},
+		{"  3000 \n", "8080", "3000", nil, "Which port does your app listen on? [8080] "},
+		{"3000", "8080", "3000", nil, "Which port does your app listen on? [8080] "},
+		{"\n", "", "", nil, "Which port does your app listen on? "},
+		{"", "8080", "", ErrNoChoice, "Which port does your app listen on? [8080] \n"},
+	}
+	for _, tt := range tests {
+		p, _, errw := newTest(tt.in)
+		p.InTTY, p.TTY = true, true
+		got, err := p.Ask(context.Background(), "Which port does your app listen on?", tt.def)
+		if got != tt.want || !errors.Is(err, tt.err) {
+			t.Errorf("Ask(%q, %q) = %q, %v; want %q, %v", tt.in, tt.def, got, err, tt.want, tt.err)
+		}
+		if errw.String() != tt.prompt {
+			t.Errorf("Ask(%q, %q) wrote %q, want %q", tt.in, tt.def, errw.String(), tt.prompt)
+		}
+	}
+
+	// Two questions in a row read one line each.
+	p, _, _ := newTest("web\n\n")
+	p.InTTY = true
+	if a, _ := p.Ask(context.Background(), "Name?", "x"); a != "web" {
+		t.Fatalf("first answer %q", a)
+	}
+	if a, _ := p.Ask(context.Background(), "Name?", "x"); a != "x" {
+		t.Fatalf("second answer %q", a)
+	}
+
+	p, _, _ = newTest("3000\n")
+	if _, err := p.Ask(context.Background(), "Which port?", "8080"); !errors.Is(err, ErrNoTTY) {
+		t.Fatalf("without a terminal: %v, want ErrNoTTY", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p, _, _ = newTest("")
+	p.InTTY = true
+	in := blockingReader{done: make(chan struct{})}
+	defer close(in.done)
+	p.In = in
+	if _, err := p.Ask(ctx, "Which port?", "8080"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("after Ctrl-C: %v, want context.Canceled", err)
+	}
+}
+
 func TestPrinter_CopiesShareState(t *testing.T) {
 	p, out, _ := newTest("first\nsecond\n")
 	byValue := *p
@@ -692,5 +764,39 @@ func TestPrinter_LogLineColourFollowsStdout(t *testing.T) {
 	p2.LogLine("2026-11-12 09:00:00", "hello")
 	if out2.String() != "\x1b[2m2026-11-12 09:00:00\x1b[0m  hello\n" {
 		t.Fatalf("terminal stdout = %q", out2.String())
+	}
+}
+
+func TestUntil(t *testing.T) {
+	old := Local
+	Local = time.FixedZone("UTC-5", -5*60*60)
+	defer func() { Local = old }()
+	now := time.Date(2026, 11, 12, 20, 0, 0, 0, time.UTC)
+	tests := []struct {
+		end  time.Time
+		want string
+	}{
+		{now.Add(24 * time.Hour), "13 Nov 15:00"},     // within two days: local date and time
+		{now.Add(47 * time.Hour), "14 Nov 14:00"},     // still within two days
+		{now.Add(72 * time.Hour), "15 Nov 2026"},      // further off: the date, as before
+		{now.Add(30 * 24 * time.Hour), "12 Dec 2026"}, // a 30-day token
+		{now.Add(-time.Hour), "12 Nov 2026"},          // already ended: the date
+	}
+	for _, tt := range tests {
+		if got := Until(tt.end, now); got != tt.want {
+			t.Errorf("Until(%v) = %q, want %q", tt.end, got, tt.want)
+		}
+	}
+}
+
+func TestPrinter_AddMask(t *testing.T) {
+	p, out, errOut := newTest("")
+	p.JSON = true // masks still go to stderr: GitHub reads commands there too
+	p.AddMask("kx_live_abcdef0123456789\tx 100%0A")
+	p.AddMask("line-one\r\nline-two\rpem\nab")
+	want := "::add-mask::kx_live_abcdef0123456789\tx 100%250A\n" +
+		"::add-mask::line-one\n::add-mask::line-two\n"
+	if errOut.String() != want || out.String() != "" {
+		t.Fatalf("stderr =\n%q\nwant\n%q (stdout %q)", errOut.String(), want, out.String())
 	}
 }

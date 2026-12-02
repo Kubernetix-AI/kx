@@ -49,13 +49,83 @@ func explainCases() []explainCase {
 		{"KX_TOKEN lacks read", &kxerr.TokenLacks{Permissions: []string{"read"}, Source: kxerr.SourceEnv}, Problem{"token_not_allowed", "The token in the KX_TOKEN secret doesn't have the Read permission, which kx deploy needs.", "Create a deploy token on the app's Deploy tab (it has Deploy, Read and Push images) and replace the KX_TOKEN secret.", 3}},
 		{"login lacks deploy and push", &kxerr.TokenLacks{Permissions: []string{"deploy", "registry:push"}, Source: kxerr.SourceLogin, Org: "acme-corp"}, Problem{"token_not_allowed", "The token this computer uses for acme-corp doesn't have the Deploy and Push images permissions, which kx deploy needs.", "Log in with a token that can deploy: kx login --org acme-corp", 3}},
 		{"server names the missing permission", withPath(&Error{Status: 403, Code: "token_not_allowed", Message: "This API token doesn't have the read permission.", Ctx: envCtx}, "GET", "/apps/a1"), Problem{"token_not_allowed", "The token in the KX_TOKEN secret doesn't have the Read permission.", "Create a token with the access you need on the app's Deploy tab and replace the KX_TOKEN secret.", 3}},
+		{"server names the configure permission", withPath(&Error{Status: 403, Code: "token_not_allowed", Message: "This API token doesn't have the configure permission.", Ctx: envCtx}, "PATCH", "/apps/a1"), Problem{"token_not_allowed", "The token in the KX_TOKEN secret doesn't have the Configure permission.", "Create an API token with Configure (Settings → API tokens) and replace the KX_TOKEN secret.", 3}},
+		// Kubernetix checks an image before it deploys it.
+		{"image not found", withPath(&Error{Status: 400, Code: "image_not_found", Message: "'registry.kubernetix.ai/acme-corp/web:1.2' wasn't found on registry.kubernetix.ai.",
+			Hint: "Check the repository name and tag; tags are case-sensitive.", Ctx: loginCtx}, "POST", "/apps/a1/deployments"),
+			Problem{"image_not_found", "'registry.kubernetix.ai/acme-corp/web:1.2' wasn't found on registry.kubernetix.ai.", "Check the repository name and tag; tags are case-sensitive.", 4}},
+		{"image not allowed", withPath(&Error{Status: 400, Code: "image_not_allowed", Message: "Images from other organizations' private repositories can't be used.",
+			Hint: "Use your own registry, add a Bring-Your-Own-Registry credential, or use a public image.", Ctx: loginCtx}, "POST", "/apps/a1/deployments"),
+			Problem{"image_refused", "Images from other organizations' private repositories can't be used.", "Use your own registry, add a Bring-Your-Own-Registry credential, or use a public image.", 2}},
+		{"image refused, no hint", withPath(&Error{Status: 400, Code: "image_platform_unsupported", Message: "This image has no linux/amd64 build.", Ctx: loginCtx}, "POST", "/apps"),
+			Problem{"image_refused", "This image has no linux/amd64 build.", "Use another image, then run the command again.", 2}},
+		{"bound database not running", withPath(&Error{Status: 409, Code: "database_not_ready", Message: `Database "main" is "updating", not "running". Deploying now would start your app without its database credentials.`,
+			Hint: "Wait for the database to finish provisioning (Databases shows its status), then deploy again.", Ctx: loginCtx}, "POST", "/apps/a1/deployments"),
+			Problem{"database_not_ready", `Database "main" is "updating", not "running"; deploying now would start your app without its database credentials.`, "Wait until the database is running (the dashboard's Databases page shows it), then run the command again.", 2}},
+		{"env var collides with a database's", withPath(&Error{Status: 400, Code: "env_prefix_conflict", Field: "env_vars.DATABASE_URL",
+			Message: `env_vars["DATABASE_URL"] collides with the variable injected by database "main" (env_prefix "DATABASE").`, Ctx: loginCtx}, "POST", "/apps/a1/deployments"),
+			Problem{"env_prefix_conflict", `env_vars["DATABASE_URL"] collides with the variable injected by database "main" (env_prefix "DATABASE").`, "Remove DATABASE_URL from the app (kx env unset DATABASE_URL), or rebind the database with another prefix in the dashboard.", 2}},
+		{"validation error with a hint", withPath(&Error{Status: 400, Code: "validation_error", Message: "replicas must be at least 1.", Hint: "Set replicas to 1 or more.", Ctx: loginCtx}, "PUT", "/apps/a1"),
+			Problem{"validation_error", "Kubernetix didn't accept the request: replicas must be at least 1.", "Set replicas to 1 or more.", 2}},
+		// The class of a failed version (error_code, or the class the worker
+		// names in its message) picks the words and the exit code.
+		{"failed: crash loop", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14, Code: "crash_loop", Reason: "Your container is crashing on start.", NotStarting: &kxerr.NotStarting{After: 2 * time.Minute, Path: "/", Port: 8080, HealthCheck: true}},
+			Problem{"crash_loop", "shop-api v15 didn't go live: its container kept crashing on start. Version 14 is still serving.", "Find the error in the log lines above (or kx logs --deployment v15), fix it or the start command, then run kx deploy again.", 8}},
+		{"failed: out of memory", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14, Code: "oom_killed"},
+			Problem{"oom_killed", "shop-api v15 didn't go live: it ran out of memory. Version 14 is still serving.", "Give the app more memory (a larger size, in the dashboard) or make it use less, then run kx deploy again.", 8}},
+		{"failed: image pull", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "image_pull_failed"},
+			Problem{"image_pull_failed", "shop-api v15 didn't go live: Kubernetix couldn't pull its image.", "Check the image name and that Kubernetix may pull it (Registries, in the dashboard), then run kx deploy again.", 8}},
+		{"failed: container config", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "container_config_error"},
+			Problem{"container_config_error", "shop-api v15 didn't go live: its container couldn't be configured.", "Check its environment variables (kx env), secrets and volumes, then run kx deploy again.", 8}},
+		{"failed: container create", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "container_create_error"},
+			Problem{"container_create_error", "shop-api v15 didn't go live: its container couldn't be created.", "Check its start command, arguments and mounted paths, then run kx deploy again.", 8}},
+		{"failed: image not found", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14, Code: "image_not_found"},
+			Problem{"image_not_found", "shop-api v15 didn't go live: its image isn't in the registry. Version 14 is still serving.", "Check the image name and tag, then run kx deploy again.", 8}},
+		{"failed: image not allowed", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "image_not_allowed"},
+			Problem{"image_not_allowed", "shop-api v15 didn't go live: its image is in another organization's private repository.", "Use your own registry, a public image, or a registry you added a credential for in the dashboard.", 8}},
+		{"failed: image access denied", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "image_access_denied"},
+			Problem{"image_access_denied", "shop-api v15 didn't go live: its image is private, and Kubernetix has no credential for that registry.", "Add a credential for the registry (Registries, in the dashboard), or fix the image name.", 8}},
+		{"failed: credential rejected", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "image_credential_rejected"},
+			Problem{"image_credential_rejected", "shop-api v15 didn't go live: the registry rejected the credential for its image.", "Rotate the credential (Registries, in the dashboard), then run kx deploy again.", 8}},
+		{"failed: invalid image name", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "invalid_image_name"},
+			Problem{"invalid_image_name", "shop-api v15 didn't go live: its image name isn't valid.", "Use registry/repository:tag, then run kx deploy again.", 8}},
+		{"failed: image platform", &kxerr.DeployFailed{App: "shop-api", Version: 15, Code: "image_platform_unsupported"},
+			Problem{"image_platform_unsupported", "shop-api v15 didn't go live: its image has no linux/amd64 build.", "Build it for linux/amd64 (kx deploy does) or publish a multi-arch image, then deploy again.", 8}},
+		{"env var collides, a name to quote", withPath(&Error{Status: 409, Code: "env_prefix_conflict", Field: "env_vars.MY-DB_URL",
+			Message: `env_vars["MY-DB_URL"] collides with the variable injected by database "main" (env_prefix "MY-DB").`, Ctx: loginCtx}, "POST", "/apps/a1/deployments"),
+			Problem{"env_prefix_conflict", `env_vars["MY-DB_URL"] collides with the variable injected by database "main" (env_prefix "MY-DB").`, "Remove 'MY-DB_URL' from the app (kx env unset 'MY-DB_URL'), or rebind the database with another prefix in the dashboard.", 2}},
+		// A refusal kx has no words of its own for: the platform's hint is
+		// the fix.
+		{"unknown refusal with a hint", withPath(&Error{Status: 400, Code: "invalid_port", Message: "port must be between 1 and 65535; got 0.", Hint: "Use the port your container listens on, e.g. 8080.", Ctx: loginCtx}, "POST", "/apps"),
+			Problem{"request_rejected", "Kubernetix didn't accept the request: port must be between 1 and 65535; got 0.", "Use the port your container listens on, for example 8080.", 2}},
+		// A token may only roll back to a version that differs in what it
+		// could change itself; the platform's sentence says what else differs.
+		{"token can't roll back to that version", withPath(&Error{Status: 403, Code: "token_not_allowed",
+			Message: "v12 also has a different size and secret bindings, which this token can't change. Roll back in the dashboard, or deploy a new version.", Ctx: loginCtx}, "POST", "/deployments/dep-12/rollback"),
+			Problem{"token_not_allowed", "v12 also has a different size and secret bindings, which this token can't change.", "Roll back in the dashboard, or deploy a new version.", 3}},
+		// A token made for one app, used on another: the fix is a token for
+		// that app, wherever the refusal comes.
+		{"token only works for another app", withPath(&Error{Status: 403, Code: "token_not_allowed", Message: "This API token only works for the app web.",
+			Ctx: ErrContext{Org: "acme-corp", App: "shop-api", TokenSource: kxerr.SourceLogin}}, "POST", "/deployments/dep-12/rollback"),
+			Problem{"token_app_mismatch", "This token only works for web, not shop-api.", "Log in with a token that can reach shop-api: kx login --org acme-corp", 3}},
+		{"KX_TOKEN only works for one app", withPath(&Error{Status: 403, Code: "token_not_allowed", Message: "This API token only works for one app.",
+			Ctx: ErrContext{App: "shop-api", TokenSource: kxerr.SourceEnv}}, "GET", "/apps/a2"),
+			Problem{"token_app_mismatch", "This token only works for another app, not shop-api.", "Create a deploy token on shop-api's Deploy tab and replace the KX_TOKEN secret.", 3}},
+		// A check that didn't come out either way: try again.
+		{"image check error", withPath(&Error{Status: 400, Code: "image_check_error", Message: "Unexpected image check outcome.", Hint: "Try again; if this persists, contact support.", Ctx: loginCtx}, "POST", "/apps/a1/deployments"),
+			Problem{"image_check_error", "Kubernetix couldn't check the image just now.", "Wait a minute, then try again.", 1}},
+		// Without the platform's sentence kx can't tell why: the general words.
+		{"token can't roll back, no sentence", withPath(&Error{Status: 403, Code: "token_not_allowed", Ctx: loginCtx}, "POST", "/deployments/dep-12/rollback"),
+			Problem{"token_not_allowed", "This token isn't allowed to do that.", "Log in with a token that can: kx login --org acme-corp", 3}},
+		{"login lacks configure", &kxerr.TokenLacks{Permissions: []string{"configure"}, Source: kxerr.SourceLogin, Org: "acme-corp", Command: "kx env"}, Problem{"token_not_allowed", "The token this computer uses for acme-corp doesn't have the Configure permission, which kx env needs.", "Log in again and keep Configure ticked: kx login --org acme-corp", 3}},
+		{"login token lacks configure (API)", withPath(&Error{Status: 403, Code: "token_not_allowed", Message: "This API token doesn't have the configure permission.", Ctx: ErrContext{Org: "acme-corp", TokenSource: kxerr.SourceLogin}}, "PUT", "/apps/a1"), Problem{"token_not_allowed", "This token doesn't have the Configure permission.", "Log in again and keep Configure ticked: kx login --org acme-corp", 3}},
 		{"token create", kxerr.ErrTokenCreateMoved, Problem{"token_create_not_allowed", "kx can't create tokens; only people signed in to the dashboard can.", "Create one in the dashboard: Settings → API tokens (for CI, the app's Deploy tab)", 2}},
 		{"app-scoped token, other app", &kxerr.TokenAppMismatch{TokenApp: "shop-api", App: "web"}, Problem{"token_app_mismatch", "This token can only deploy shop-api, and you asked to deploy web.", "Log in with a token that can deploy web: kx login", 3}},
 		{"folder's org not logged in", &kxerr.OrgNotLoggedIn{Org: "acme-labs", LoggedIn: []string{"acme-corp"}, FromFolder: true}, Problem{"org_not_logged_in", "This folder deploys to acme-labs, but this computer is only logged in to acme-corp.", "Run: kx login --org acme-labs", 3}},
 		{"cannot push (local)", kxerr.ErrNoPushPermission, Problem{"token_cannot_push", "This token can't upload images.", "Create a token with Push images on the app's Deploy tab, or deploy an image that's already pushed: kx deploy --image <image>", 3}},
 		{"docker missing", kxerr.ErrDockerMissing, Problem{"docker_missing", "kx builds your app with Docker, and Docker isn't installed on this computer.", "Install Docker Desktop from docker.com and run kx deploy again.", 10}},
 		{"docker stopped", kxerr.ErrDockerStopped, Problem{"docker_stopped", "Docker is installed but not running.", "Start Docker Desktop, then run kx deploy again.", 10}},
-		{"no Dockerfile", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api"}, Problem{"no_dockerfile", "There's no Dockerfile in /Users/sam/code/shop-api.", "Run kx deploy in the folder that has your Dockerfile.", 2}},
+		{"no Dockerfile", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api"}, Problem{"no_dockerfile", "kx needs a Dockerfile to build your app, and there isn't one in /Users/sam/code/shop-api.", "Add a Dockerfile to this folder, or cd to the folder that has one. To have kx write one, run kx deploy in a terminal.", 2}},
 		{"daily deploys used", &kxerr.DeployLimit{Org: "acme-corp", Plan: "free", Limit: 5, Now: evening}, Problem{"deploy_limit_reached", "acme-corp has used all 5 deploys the Free plan includes today; more are available at 00:00 UTC (in 3 h 12 min).", "Upgrade for more deploys a day: platform.kubernetix.ai/plans", 5}},
 		{"push rate limited (local)", &kxerr.PushRateLimited{Wait: 6 * time.Minute}, Problem{"push_rate_limited", "This token has uploaded images too often in the last hour.", "Wait 6 minutes, then run kx deploy again.", 5}},
 		{"deploy crashed", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14}, Problem{"deploy_failed", "shop-api v15 didn't go live: your container is crashing on start. Version 14 is still serving.", "See why: kx logs --deployment v15", 8}},
@@ -77,6 +147,11 @@ func explainCases() []explainCase {
 		{"KX_TOKEN invalid (API)", apiErr(401, "invalid_token", envCtx), Problem{"invalid_token", "Kubernetix doesn't recognise the token in the KX_TOKEN secret.", "Create a new deploy token on the app's Deploy tab and replace the KX_TOKEN secret.", 3}},
 		{"pasted token invalid (API)", apiErr(401, "invalid_token", pasteCtx), Problem{"invalid_token", "Kubernetix doesn't recognise that token.", "Create a new token and paste it: kx login", 3}},
 		{"unauthenticated (API)", apiErr(401, "not_authenticated", loginCtx), Problem{"invalid_token", "Kubernetix doesn't recognise the token this computer uses for acme-corp.", "Run: kx login --org acme-corp", 3}},
+		{"automatic login for another org than the last login's", &kxerr.LoggedInElsewhere{Org: "acme-corp", TokenOrg: "acme-labs", LastLogin: true, Command: "kx status"},
+			Problem{"org_not_logged_in", "The token you pasted is for acme-labs, but kx was going to use acme-corp, where this computer was last logged in.", "Run kx status again to use acme-labs, or log in to acme-corp: kx login --org acme-corp", 3}},
+		{"automatic login for another org", &kxerr.LoggedInElsewhere{Org: "acme-corp", TokenOrg: "acme-labs"}, Problem{"org_not_logged_in", "The token you pasted is for acme-labs, but this command is for acme-corp.", "Run: kx login --org acme-corp", 3}},
+		{"401 without a reason", &Error{Status: 401, Method: "GET", Path: "/whoami", Ctx: loginCtx}, Problem{"token_not_accepted", "Kubernetix didn't accept the token this computer uses for acme-corp.", "If it worked before, Kubernetix may be being updated: try again in a few minutes.", 3}},
+		{"generic 401 for KX_TOKEN", &Error{Status: 401, Code: "invalid_token", Message: "Invalid or expired token", Ctx: envCtx}, Problem{"token_not_accepted", "Kubernetix didn't accept the token in the KX_TOKEN secret.", "If it worked before, Kubernetix may be being updated: try again in a few minutes.", 3}},
 		{"pasted token malformed", &kxerr.InvalidToken{Source: kxerr.SourcePaste, Reason: "checksum mismatch"}, Problem{"invalid_token", "That doesn't look like a whole Kubernetix token.", "Copy it again with the Copy button and paste it: kx login", 3}},
 		{"KX_TOKEN malformed", &kxerr.InvalidToken{Source: kxerr.SourceEnv, Reason: "checksum mismatch"}, Problem{"invalid_token", "The KX_TOKEN secret doesn't hold a whole Kubernetix token.", "Create a new deploy token on the app's Deploy tab and replace the KX_TOKEN secret.", 3}},
 		{"saved token damaged", &kxerr.InvalidToken{Source: kxerr.SourceLogin, Reason: "checksum mismatch"}, Problem{"invalid_token", "The token saved on this computer is damaged.", "Run: kx login", 3}},
@@ -117,6 +192,9 @@ func explainCases() []explainCase {
 		{"API URL from elsewhere", &kxerr.InsecureURL{URL: "http://x"}, Problem{"insecure_api_url", "kx only talks to Kubernetix over https, and the API address isn't an https address.", "Use an https:// API address.", 2}},
 		{"insecure URL config", &kxerr.InsecureURL{URL: "http://x", Source: "config"}, Problem{"insecure_api_url", "kx only talks to Kubernetix over https, and the api_url in kx's settings file isn't an https address.", "Remove api_url from kx's settings file, or make it an https:// address.", 2}},
 		{"usage", &kxerr.Usage{What: "kx logs takes no arguments.", Fix: "See examples: kx logs --help"}, Problem{"usage", "kx logs takes no arguments.", "See examples: kx logs --help", 2}},
+		{"not linked, no apps", &kxerr.Unlinked{Org: "acme-corp", Command: "status"}, Problem{"not_linked", "There are no apps in acme-corp yet.", "Deploy this folder: kx deploy", 2}},
+		{"not linked, several apps", &kxerr.Unlinked{Org: "acme-corp", Command: "logs", Apps: []string{"web", "shop-api", "zeta", "docs", "api", "yak", "admin"}},
+			Problem{"not_linked", "This folder isn't linked to an app, so kx doesn't know which one you mean.", "Run: kx logs --app <name>. Your apps: admin, api, docs, shop-api, web and 2 more", 2}},
 		{"not linked", kxerr.ErrNotLinked, Problem{"not_linked", "This folder isn't linked to an app yet.", "Run: kx link", 2}},
 		{"multi-region", &kxerr.MultiRegion{App: "shop-api"}, Problem{"multi_region_app", "shop-api runs in several regions, and kx can't deploy those yet.", "Deploy it from the dashboard: platform.kubernetix.ai", 2}},
 		{"login in CI", kxerr.ErrLoginInCI, Problem{"login_in_ci", "kx login saves a token on this computer, so it doesn't run in CI.", "Save a deploy token as the KX_TOKEN secret instead.", 2}},
@@ -135,9 +213,23 @@ func explainCases() []explainCase {
 			Problem{"quota_blocked", "shop-api v15 didn't go live: " + quotaRestoredMsg, quotaFix, 5}},
 		{"unknown failure class", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14, Code: "some_new_class", Reason: "your container is crashing on start"},
 			Problem{"deploy_failed", "shop-api v15 didn't go live: your container is crashing on start. Version 14 is still serving.", "See why: kx logs --deployment v15", 8}},
+		{"env var refused", &kxerr.Usage{Code: "invalid_env_var", What: "Kubernetix didn't accept the change: 'BIG' has a 40000-byte value; the limit is 32768.", Fix: "BIG is already on shop-api: remove it first (kx env unset BIG), then run the command again."},
+			Problem{"invalid_env_var", "Kubernetix didn't accept the change: 'BIG' has a 40000-byte value; the limit is 32768.", "BIG is already on shop-api: remove it first (kx env unset BIG), then run the command again.", 2}},
+		// Kubernetix put the serving version back and recorded that as a
+		// new version (an automatic rollback).
+		{"deploy crashed, restored as a new version", &kxerr.DeployFailed{App: "shop-api", Version: 16, ServingVersion: 14, RestoredAs: 17},
+			Problem{"deploy_failed", "shop-api v16 didn't go live: your container is crashing on start. Version 14 is serving again, recorded as v17.", "See why: kx logs --deployment v16", 8}},
 		{"deploy failed with reason, no earlier version", &kxerr.DeployFailed{App: "shop-api", Version: 1, Reason: "the image could not be pulled."}, Problem{"deploy_failed", "shop-api v1 didn't go live: the image could not be pulled.", "See why: kx logs --deployment v1", 8}},
 		{"never ready, platform failed it", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14, Reason: "Deployment failed.", NotStarting: &kxerr.NotStarting{After: 2*time.Minute + 10*time.Second, Path: "/", Port: 8080, HealthCheck: true}},
 			Problem{"deploy_failed", "shop-api v15 didn't go live: its container kept crashing or didn't answer health checks on / at port 8080. Version 14 is still serving.", "Make your app start and answer on / at port 8080 (the log lines above may say why it didn't), then run kx deploy again.", 8}},
+		// A cause the platform named for the pods (it fails these at once)
+		// beats what kx guessed from the replicas.
+		{"never ready, platform says out of memory", &kxerr.DeployFailed{App: "shop-api", Version: 15, ServingVersion: 14,
+			Reason: "Your pod ran out of memory. Increase resources.limits.memory or check your app for memory leaks.", NotStarting: &kxerr.NotStarting{After: 2 * time.Minute, Path: "/", Port: 8080, HealthCheck: true}},
+			Problem{"deploy_failed", "shop-api v15 didn't go live: your pod ran out of memory. Version 14 is still serving.", "Increase resources.limits.memory or check your app for memory leaks.", 8}},
+		{"never ready, platform says the image can't be pulled", &kxerr.DeployFailed{App: "shop-api", Version: 15,
+			Reason: "Couldn't pull the container image. Check the image URL is correct and the registry credentials are valid.", NotStarting: &kxerr.NotStarting{After: 90 * time.Second}},
+			Problem{"deploy_failed", "shop-api v15 didn't go live: couldn't pull the container image.", "Check the image URL is correct and the registry credentials are valid.", 8}},
 		{"never ready, path not known", &kxerr.DeployFailed{App: "shop-api", Version: 1, NotStarting: &kxerr.NotStarting{After: 5 * time.Minute, Port: 3000, HealthCheck: true}},
 			Problem{"deploy_failed", "shop-api v1 didn't go live: its container kept crashing or didn't answer health checks at port 3000.", "Make your app start and answer health checks at port 3000 (the log lines above may say why it didn't), then run kx deploy again.", 8}},
 		{"never ready, no health check", &kxerr.DeployFailed{App: "shop-api", Version: 1, NotStarting: &kxerr.NotStarting{After: 90 * time.Second}},
@@ -166,7 +258,19 @@ func explainCases() []explainCase {
 		{"docker context unknown", &kxerr.DockerContextUnknown{Name: "colima"}, Problem{"docker_context_unknown", "kx couldn't read the address of the Docker context colima, so it can't upload the image from the engine that built it.", "Set DOCKER_HOST to that engine's address, then run kx deploy again.", 10}},
 		{"docker context unknown, odd name", &kxerr.DockerContextUnknown{Name: "x\ny"}, Problem{"docker_context_unknown", "kx couldn't read the address of your active Docker context, so it can't upload the image from the engine that built it.", "Set DOCKER_HOST to that engine's address, then run kx deploy again.", 10}},
 		{"tag exists twice", &kxerr.PushFailed{Err: kxerr.ErrTagExists}, Problem{"tag_exists", "The registry already has an image with that tag and won't replace it.", "Wait a minute, then run kx deploy again.", 7}},
+		{"version tag taken", &kxerr.TagTaken{Image: "registry.kubernetix.ai/acme-corp/shop-api", Tag: "0.0.11", Digest: "sha256:" + strings.Repeat("ee", 32)}, Problem{"tag_taken", "registry.kubernetix.ai/acme-corp/shop-api:0.0.11 already holds another image, so kx left the tag alone and deployed nothing.", "Tag the commit with a new version, or, if you know that image, deploy it: kx deploy --image registry.kubernetix.ai/acme-corp/shop-api@sha256:" + strings.Repeat("ee", 32), 7}},
+		{"--tag taken, digest unknown", &kxerr.TagTaken{Image: "registry.kubernetix.ai/acme-corp/shop-api", Tag: "stable", FromFlag: true}, Problem{"tag_taken", "registry.kubernetix.ai/acme-corp/shop-api:stable already holds another image, so kx left the tag alone and deployed nothing.", "Choose another --tag, or, if you know that image, deploy it: kx deploy --image registry.kubernetix.ai/acme-corp/shop-api:stable", 7}},
+		{"tag check failed", &kxerr.TagCheckFailed{Image: "registry.kubernetix.ai/acme-corp/shop-api", Tag: "0.0.11", Err: errors.New("registry: registry.kubernetix.ai: connection reset")}, Problem{"tag_check_failed", "kx couldn't check whether registry.kubernetix.ai/acme-corp/shop-api:0.0.11 already exists, so nothing was deployed.", "Check your internet connection, then run kx deploy again.", 7}},
+		{"tag check refused", &kxerr.TagCheckFailed{Image: "registry.kubernetix.ai/acme-corp/shop-api", Tag: "0.0.11", Cause: kxerr.CheckRefused}, Problem{"tag_check_failed", "kx couldn't check whether registry.kubernetix.ai/acme-corp/shop-api:0.0.11 already exists, so nothing was deployed.", "Run kx deploy again in a minute; the registry didn't accept kx's upload credential.", 7}},
+		{"tag check, registry trouble", &kxerr.TagCheckFailed{Image: "registry.kubernetix.ai/acme-corp/shop-api", Tag: "0.0.11", Cause: kxerr.CheckUnavailable}, Problem{"tag_check_failed", "kx couldn't check whether registry.kubernetix.ai/acme-corp/shop-api:0.0.11 already exists, so nothing was deployed.", "The registry is having trouble; run kx deploy again in a few minutes.", 7}},
+		{"version tag taken in a race", &kxerr.TagTaken{Image: "registry.kubernetix.ai/acme-corp/shop-api", Tag: "0.0.11", Digest: "sha256:" + strings.Repeat("ee", 32), Raced: true}, Problem{"tag_taken", "registry.kubernetix.ai/acme-corp/shop-api:0.0.11 was given another image while kx was tagging it, so kx deployed nothing.", "Tag the commit with a new version, or, if you know that image, deploy it: kx deploy --image registry.kubernetix.ai/acme-corp/shop-api@sha256:" + strings.Repeat("ee", 32), 7}},
 		{"no digest", fmt.Errorf("push: %w", kxerr.ErrNoDigest), Problem{"no_digest", "Docker didn't report the digest of the image it uploaded, so kx can't be sure what it would deploy.", "Update Docker, then run kx deploy again.", 7}},
+		{"no Dockerfile in CI", &kxerr.NoDockerfile{Dir: "/home/runner/work/shop-api", Why: kxerr.NoDockerfileCI}, Problem{"no_dockerfile", "kx needs a Dockerfile to build your app, and there isn't one in /home/runner/work/shop-api.", "Add a Dockerfile to this folder and commit it; kx deploy on your computer can write one.", 2}},
+		{"no Dockerfile, app not recognised", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api", Why: kxerr.NoDockerfileUndetected}, Problem{"no_dockerfile", "kx needs a Dockerfile to build your app, and there isn't one in /Users/sam/code/shop-api.", "kx can write one for Node, Python, Go and static sites, but couldn't tell what this folder is. Add a Dockerfile, or cd to your app's folder.", 2}},
+		{"no Dockerfile, .env not ignored", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api", Why: kxerr.NoDockerfileEnvExposed}, Problem{"no_dockerfile", ".dockerignore doesn't list .env, so a .env file in this folder would be copied into the image.", "Add the lines **/.env and **/.env.* to .dockerignore, then run kx deploy again.", 2}},
+		{"no Dockerfile, .env in a subfolder", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api", Why: kxerr.NoDockerfileEnvExposed, Exposed: []string{"config/.env"}}, Problem{"no_dockerfile", "config/.env would be copied into the image, because .dockerignore doesn't exclude it.", "Add the lines **/.env and **/.env.* to .dockerignore, then run kx deploy again.", 2}},
+		{"no Dockerfile, several .env files", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api", Why: kxerr.NoDockerfileEnvExposed, Exposed: []string{".env.local", "api/.env", "web/.env", "worker/.env", "x/.env"}}, Problem{"no_dockerfile", ".env.local, api/.env, web/.env and 2 more would be copied into the image, because .dockerignore doesn't exclude them.", "Add the lines **/.env and **/.env.* to .dockerignore, then run kx deploy again.", 2}},
+		{"no Dockerfile, kx can't write one", &kxerr.NoDockerfile{Dir: "/Users/sam/code/shop-api", What: "This looks like a Node app, but package.json has no start script, so kx can't tell how to run it.", Fix: `Add a "start" script to package.json, or add a Dockerfile.`}, Problem{"no_dockerfile", "This looks like a Node app, but package.json has no start script, so kx can't tell how to run it.", `Add a "start" script to package.json, or add a Dockerfile.`, 2}},
 		{"docker permission", kxerr.ErrDockerPermission, Problem{"docker_permission", "Docker is running, but this user isn't allowed to use it.", "Add yourself to the docker group (sudo usermod -aG docker $USER), then log in again and run kx deploy.", 10}},
 		{"previous deploy still running", &kxerr.PreviousRunning{App: "shop-api", Version: 14, After: 18 * time.Minute}, Problem{"previous_deploy_running", "shop-api v14 is still deploying after 18 minutes, so kx didn't start another deploy.", "Check on it: kx status", 9}},
 		{"stopped waiting", &kxerr.StoppedWaiting{App: "shop-api", Version: 15}, Problem{"interrupted", "kx stopped waiting for shop-api v15 because it was interrupted; the deploy continues.", "Check on it: kx status", 1}},
@@ -233,7 +337,10 @@ func checkShape(t *testing.T, p Problem) {
 	sentences := strings.Count(strings.TrimSuffix(p.What, "."), ". ") + 1
 	maxSentences := 1
 	switch p.Code {
-	case "deploy_failed":
+	case "deploy_failed", "crash_loop", "oom_killed", "image_pull_failed", "container_config_error", "container_create_error",
+		"image_not_found", "image_refused", "image_not_allowed", "image_access_denied", "image_credential_rejected",
+		"image_platform_unsupported", "invalid_image_name":
+		// The cause, then which version still serves.
 		maxSentences = 2
 	case "billing_unpaid", "subscription_ended":
 		// Line one is the platform's own customer message, which says
@@ -246,7 +353,18 @@ func checkShape(t *testing.T, p Problem) {
 	if sentences > maxSentences {
 		t.Errorf("line one has %d sentences: %q", sentences, p.What)
 	}
-	if strings.Count(p.Fix, ". ") > 0 {
+	maxFixSentences := 1
+	switch p.Code {
+	case "no_dockerfile":
+		// "Add a Dockerfile …, or cd to the folder that has one." is the
+		// fix; the second sentence says how kx can write one instead.
+		maxFixSentences = 2
+	case "not_linked":
+		// "Run: kx logs --app <name>." is the fix; the second sentence
+		// lists the names to choose from.
+		maxFixSentences = 2
+	}
+	if strings.Count(p.Fix, ". ")+1 > maxFixSentences {
 		t.Errorf("line two has more than one fix: %q", p.Fix)
 	}
 	if p.Exit < 1 || p.Exit > 10 {
@@ -523,5 +641,194 @@ func TestExplain_ServerTextCannotIssueWorkflowCommands(t *testing.T) {
 		if strings.Contains(p.What, "##[") || strings.Contains(strings.ToLower(p.What), "##vso[") {
 			t.Errorf("Explain kept a workflow command: %q", p.What)
 		}
+	}
+}
+
+// A 401 that carries no reason, or only the generic one, may come from a
+// Kubernetix that is being updated, so kx never tells anyone to make a new
+// token or log in again for it.
+func TestExplain_Bare401_NeverSuggestsANewToken(t *testing.T) {
+	const again = "If it worked before, Kubernetix may be being updated: try again in a few minutes."
+	tests := []struct {
+		ctx       ErrContext
+		what, fix string
+	}{
+		{ErrContext{Org: "acme-corp", TokenSource: kxerr.SourceLogin}, "Kubernetix didn't accept the token this computer uses for acme-corp.", again},
+		{ErrContext{TokenSource: kxerr.SourceLogin}, "Kubernetix didn't accept the token this computer uses for Kubernetix.", again},
+		{ErrContext{Org: "acme-corp", TokenSource: kxerr.SourceEnv}, "Kubernetix didn't accept the token in the KX_TOKEN secret.", again},
+		{ErrContext{TokenSource: kxerr.SourcePaste}, "Kubernetix didn't accept that token.", "If you just created it, Kubernetix may be being updated: try again in a few minutes."},
+	}
+	for _, tt := range tests {
+		got := Explain(&Error{Status: 401, Method: "GET", Path: "/whoami", Ctx: tt.ctx})
+		want := Problem{"token_not_accepted", tt.what, tt.fix, ExitAuth}
+		if got != want {
+			t.Errorf("source %q: Explain() =\n  %+v\nwant\n  %+v", tt.ctx.TokenSource, got, want)
+		}
+		for _, s := range []string{got.What, got.Fix} {
+			if strings.Contains(s, "new token") || strings.Contains(s, "kx login") {
+				t.Errorf("source %q suggests a new token or a login: %q", tt.ctx.TokenSource, s)
+			}
+		}
+		checkShape(t, got)
+	}
+}
+
+// "Invalid or expired token" is the generic answer for a token Kubernetix
+// can't check; "This API token is not valid." means it checked and the
+// token is unknown.
+func TestExplain_GenericInvalidToken_IsNotAccepted(t *testing.T) {
+	login := ErrContext{Org: "acme-corp", TokenSource: kxerr.SourceLogin}
+	generic := Explain(&Error{Status: 401, Code: "invalid_token", Message: "Invalid or expired token", Ctx: login})
+	bare := Explain(&Error{Status: 401, Ctx: login})
+	if generic != bare || generic.Code != "token_not_accepted" {
+		t.Fatalf("generic 401 = %+v, want the bare 401's %+v", generic, bare)
+	}
+	known := Explain(&Error{Status: 401, Code: "invalid_token", Message: "This API token is not valid.", Ctx: login})
+	want := Problem{"invalid_token", "Kubernetix doesn't recognise the token this computer uses for acme-corp.", "Run: kx login --org acme-corp", ExitAuth}
+	if known != want {
+		t.Fatalf("unknown token = %+v, want %+v", known, want)
+	}
+}
+
+// A real 401 without a body, through the client.
+func TestExplain_EmptyBody401(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	c.Ctx = ErrContext{Org: "acme-corp", TokenSource: kxerr.SourceEnv}
+	_, err := c.WhoAmI(context.Background())
+	if got := Explain(err); got.Code != "token_not_accepted" || got.What != "Kubernetix didn't accept the token in the KX_TOKEN secret." {
+		t.Fatalf("Explain() = %+v", got)
+	}
+}
+
+func TestExplain_DeployFailed_PrefersPlatformReasonWhenClassified(t *testing.T) {
+	const reason = "Nothing is listening on port 8080. Make your app listen on 0.0.0.0:8080 (not only localhost), or change the app's port to the one it uses."
+	seen := &kxerr.NotStarting{After: 2 * time.Minute, Port: 8080, HealthCheck: true}
+	got := Explain(&kxerr.DeployFailed{App: "my-shop", Version: 3, Code: "not_listening", Reason: reason, NotStarting: seen})
+	if !strings.HasPrefix(got.What, "my-shop v3 didn't go live: Nothing is listening on port 8080.") || got.Fix != "See why: kx logs --deployment v3" || got.Exit != ExitDeploy {
+		t.Fatalf("Explain() = %+v", got)
+	}
+	// Without a class, what kx saw stays more specific than the message.
+	got = Explain(&kxerr.DeployFailed{App: "my-shop", Version: 3, Reason: "Deployment failed.", NotStarting: seen})
+	if got.What != "my-shop v3 didn't go live: its container kept crashing or didn't answer health checks at port 8080." {
+		t.Fatalf("Explain() = %+v", got)
+	}
+	// A class without a message: kx words what it saw.
+	got = Explain(&kxerr.DeployFailed{App: "my-shop", Version: 3, Code: "not_ready", NotStarting: seen})
+	if !strings.Contains(got.What, "didn't answer health checks at port 8080") {
+		t.Fatalf("Explain() = %+v", got)
+	}
+
+	// not_ready only says the version never got ready: what kx saw says
+	// more, when it saw something; otherwise the platform's message.
+	const notReady = "Version 3 didn't become ready within 5 minutes. Check the deployment logs for errors."
+	got = Explain(&kxerr.DeployFailed{App: "my-shop", Version: 3, ServingVersion: 2, Code: "not_ready", Reason: notReady, NotStarting: seen})
+	want := Problem{"deploy_failed", "my-shop v3 didn't go live: its container kept crashing or didn't answer health checks at port 8080. Version 2 is still serving.",
+		"Make your app start and answer health checks at port 8080 (the log lines above may say why it didn't), then run kx deploy again.", ExitDeploy}
+	if got != want {
+		t.Fatalf("Explain() =\n  %+v\nwant\n  %+v", got, want)
+	}
+	got = Explain(&kxerr.DeployFailed{App: "my-shop", Version: 3, Code: "not_ready", Reason: notReady})
+	want = Problem{"deploy_failed", "my-shop v3 didn't go live: " + notReady, "See why: kx logs --deployment v3", ExitDeploy}
+	if got != want {
+		t.Fatalf("Explain() =\n  %+v\nwant\n  %+v", got, want)
+	}
+}
+
+func TestExplain_TriesCeilingWording(t *testing.T) {
+	const fix = "More are available at 00:00 UTC; fix what makes the deploys fail before trying again."
+	tries := func(limit int) *Error {
+		return &Error{Status: 402, Code: "tier_limit_exceeded", LimitName: "max_deployments_per_day", Reason: "too_many_tries",
+			TriesLimit: limit, Ctx: ErrContext{Org: "acme-corp"}}
+	}
+	tests := []struct {
+		err  *Error
+		what string
+	}{
+		// The number only ever comes from Kubernetix. The plan isn't named:
+		// an organization's own quota can differ from its plan's.
+		{tries(25), "acme-corp has tried 25 deploys today, the most it can try in a day."},
+		{tries(1000), "acme-corp has tried 1000 deploys today, the most it can try in a day."},
+		{tries(0), "acme-corp has started as many deploys today as its plan allows in a day, failed ones included."},
+	}
+	for _, tt := range tests {
+		got := Explain(tt.err)
+		want := Problem{"deploy_limit_reached", tt.what, fix, ExitLimit}
+		if got != want {
+			t.Errorf("tries_limit %d: Explain() =\n  %+v\nwant\n  %+v", tt.err.TriesLimit, got, want)
+		}
+		checkShape(t, got)
+	}
+
+	// The daily limit itself keeps its wording.
+	if got := Explain(&Error{Status: 402, Code: "tier_limit_exceeded", LimitName: "max_deployments_per_day", Ctx: ErrContext{Org: "acme-corp"}}); !strings.HasPrefix(got.What, "acme-corp has used all the deploys its plan includes today") {
+		t.Fatalf("Explain() = %+v", got)
+	}
+}
+
+// The tries ceiling's 402 names the number of tries.
+func TestClient_ParsesTheTriesCeiling(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"error":"tier_limit_exceeded","limit_name":"max_deployments_per_day","reason":"too_many_tries","tries_limit":25,"plan":"free"}`: 25,
+		`{"error":"tier_limit_exceeded","limit_name":"max_deployments_per_day","reason":"too_many_tries"}`:                                0,
+		`{"error":"tier_limit_exceeded","reason":"too_many_tries","tries_limit":2.5}`:                                                     0,
+		`{"error":"tier_limit_exceeded","reason":"too_many_tries","tries_limit":-3}`:                                                      0,
+		`{"error":"tier_limit_exceeded","reason":"too_many_tries","tries_limit":"25"}`:                                                    0,
+	} {
+		c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = io.WriteString(w, body)
+		})
+		_, err := c.WhoAmI(context.Background())
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || apiErr.TriesLimit != want {
+			t.Errorf("%s: %+v", body, err)
+		}
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for in, want := range map[string]string{"DATABASE_URL": "DATABASE_URL", "MY VAR": "'MY VAR'", "my-var": "'my-var'", "it's": `'it'\''s'`, "": "''"} {
+		if got := ShellQuote(in); got != want {
+			t.Errorf("ShellQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// An app's, organization's or token's name with "=" in it may be
+// NAME=VALUE that took the name's place (kx env set --app $APP DB_URL=…,
+// with $APP empty): the messages that would name it never repeat it. kx
+// refuses such an app or organization name before asking Kubernetix; these
+// cover one that got here another way.
+func TestExplain_NeverRepeatsANameValue(t *testing.T) {
+	const secret = "s3cr3t-value-never-printed"
+	word := "DB_URL=postgres://u:" + secret + "@h/db"
+	apiErr := func(status int, code string, ctx ErrContext) *Error {
+		return &Error{Status: status, Code: code, Message: "server says no", Method: "GET", Path: "/apps", Ctx: ctx}
+	}
+	notFound := apiErr(404, "app_not_found", ErrContext{Org: "acme-corp", App: word})
+	for _, tc := range []explainCase{
+		{"no such app", notFound, Problem{"app_not_found", "That app doesn't exist.", "See your apps: kx apps list", 4}},
+		{"no such app, org hidden too", apiErr(404, "app_not_found", ErrContext{Org: word, App: word}), Problem{"app_not_found", "That app doesn't exist.", "See your apps: kx apps list", 4}},
+		{"no such org", apiErr(404, "org_not_found", ErrContext{Org: word}), Problem{"org_not_found", "That organization doesn't exist.", "Check the name, or see where you're logged in: kx whoami", 4}},
+		{"role in a hidden org", apiErr(403, "insufficient_permissions", ErrContext{Org: word, TokenSource: kxerr.SourceLogin}), Problem{"insufficient_permissions", "Your role in this organization doesn't allow that.", "Ask an admin of your organization for access.", 3}},
+		// Only the name with "=" is left out.
+		{"role, app hidden", apiErr(403, "insufficient_permissions", ErrContext{Org: "acme-corp", App: word, TokenSource: kxerr.SourceLogin}), Problem{"insufficient_permissions", "Your role in acme-corp doesn't allow that.", "Ask an admin of acme-corp for access.", 3}},
+		{"org not logged in", &kxerr.OrgNotLoggedIn{Org: word, LoggedIn: []string{"acme-corp", "acme-labs"}},
+			Problem{"org_not_logged_in", "You asked for an organization this computer isn't logged in to (kx doesn't show its name: it may be a secret); it's logged in to acme-corp and acme-labs.", "Check the name, or see where you're logged in: kx whoami", 3}},
+		{"KX_TOKEN for another org", &kxerr.TokenOrgMismatch{TokenOrg: "acme-corp", Org: word},
+			Problem{"token_org_mismatch", "KX_TOKEN belongs to acme-corp, but you asked for another organization (kx doesn't show its name: it may be a secret).", "Check the name, or see where you're logged in: kx whoami", 3}},
+		{"no such token", &kxerr.NoToken{Which: word, Org: "acme-corp"},
+			Problem{"token_not_found", "There's no token by that name in acme-corp (kx doesn't show it: it may be a secret).", "See your tokens: kx token list", 4}},
+	} {
+		got := Explain(tc.err)
+		if got != tc.want {
+			t.Errorf("%s: Explain() =\n  %+v\nwant\n  %+v", tc.name, got, tc.want)
+		}
+		checkShape(t, got)
+	}
+	// The error itself is left as it was.
+	if notFound.Ctx.App != word || notFound.Ctx.Org != "acme-corp" {
+		t.Fatalf("Explain changed the error's context: %+v", notFound.Ctx)
 	}
 }

@@ -45,6 +45,16 @@ var ErrDockerWindowsContainers = errors.New("docker is in windows containers mod
 // ErrNotLinked means no app was given and the folder has no .kx.json.
 var ErrNotLinked = errors.New("folder is not linked to an app")
 
+// Unlinked means the folder isn't linked to an app and Command (status,
+// logs, open) can't use the organization's only app: Org has none, or
+// has several, named in Apps.
+type Unlinked struct {
+	Org, Command string
+	Apps         []string
+}
+
+func (e *Unlinked) Error() string { return "folder is not linked to an app" }
+
 // ErrLoginInCI means kx login was run inside a CI job.
 var ErrLoginInCI = errors.New("kx login does not run in CI")
 
@@ -63,6 +73,20 @@ type OrgNotLoggedIn struct {
 
 func (e *OrgNotLoggedIn) Error() string { return "not logged in to " + e.Org }
 
+// LoggedInElsewhere means a command logged in by itself for Org, but the
+// token pasted was for TokenOrg (and was saved for it). LastLogin means
+// Org came only from this computer's last login, not from the folder, a
+// flag or KX_ORG; Command is then the command to run again ("kx deploy").
+type LoggedInElsewhere struct {
+	Org, TokenOrg string
+	LastLogin     bool
+	Command       string
+}
+
+func (e *LoggedInElsewhere) Error() string {
+	return "logged in to " + e.TokenOrg + ", not " + e.Org
+}
+
 // TokenOrgMismatch means KX_TOKEN belongs to TokenOrg, but --org, KX_ORG
 // or the folder's .kx.json (FromFolder) names Org.
 type TokenOrgMismatch struct {
@@ -80,16 +104,55 @@ func (e *TokenOrgMismatch) Error() string {
 var ErrTokenCreateMoved = errors.New("tokens are created in the dashboard")
 
 // TokenLacks means the token in use (from Source, for Org) doesn't have
-// Permissions ("deploy", "read", "registry:push"), which the command needs.
+// Permissions ("deploy", "read", "registry:push", "configure"), which
+// Command ("kx env"; "" means kx deploy) needs.
 type TokenLacks struct {
 	Permissions []string
 	Source      TokenSource
 	Org         string
+	Command     string
 }
 
 func (e *TokenLacks) Error() string {
 	return fmt.Sprintf("token lacks the %v permissions", e.Permissions)
 }
+
+// State is what kx knows of a fact: Yes, No or Unknown. The zero value
+// means the fact doesn't apply.
+type State int
+
+// The States.
+const (
+	NotApplicable State = iota
+	Yes
+	No
+	Unknown
+)
+
+// Change is an error from a command that changes an app's configuration
+// (kx env set and unset, kx scale), with what became of the change. Saved
+// is whether the change is on the app as kx stops; Restored, after a
+// failed deploy, whether Kubernetix put the app back, undoing it (to
+// RestoredTo, when that is a version). SavedUnknown and RestoredUnknown say
+// why kx doesn't know, when it doesn't. DeploymentID and Version are the
+// deploy kx started, if any. Note is the line that says what became of the
+// change, empty when nothing was saved.
+type Change struct {
+	Err             error
+	Saved           State
+	SavedUnknown    string
+	Restored        State
+	RestoredUnknown string
+	RestoredTo      int
+	DeploymentID    string
+	Version         int
+	Note            string
+	// Fix, when set, replaces the fix line of Err's explanation.
+	Fix string
+}
+
+func (e *Change) Error() string { return e.Err.Error() }
+func (e *Change) Unwrap() error { return e.Err }
 
 // TokenAppMismatch means an app-scoped token for TokenApp was asked to act on App.
 type TokenAppMismatch struct{ TokenApp, App string }
@@ -135,12 +198,41 @@ func (e *InsecureURL) Error() string {
 }
 
 // Usage is a mistake in how kx was called. What and Fix are shown as-is.
-type Usage struct{ What, Fix string }
+type Usage struct {
+	What, Fix string
+	// Code, when set, is the problem code instead of "usage".
+	Code string
+}
 
 func (e *Usage) Error() string { return e.What }
 
-// NoDockerfile means Dir has no Dockerfile.
-type NoDockerfile struct{ Dir string }
+// NoDockerfile means Dir has no Dockerfile, and kx didn't write one. Why
+// (one of the NoDockerfile* reasons) changes the fix. When kx recognised
+// the app but can't write a Dockerfile for it, What and Fix say why.
+// Exposed, for NoDockerfileEnvExposed, names the .env files (relative to
+// Dir) that would go into the image; it is set when .dockerignore does
+// list .env, so the general wording would contradict the file.
+type NoDockerfile struct {
+	Dir       string
+	Why       string
+	What, Fix string
+	Exposed   []string
+}
+
+// Why kx didn't write a Dockerfile (NoDockerfile.Why).
+const (
+	// NoDockerfileManual: the person said no, or there was no terminal
+	// to ask on.
+	NoDockerfileManual = ""
+	// NoDockerfileCI: kx runs in CI, where nobody can see what it writes.
+	NoDockerfileCI = "ci"
+	// NoDockerfileUndetected: kx couldn't tell what kind of app it is.
+	NoDockerfileUndetected = "undetected"
+	// NoDockerfileEnvExposed: a .env file would be copied into the image,
+	// because the folder's .dockerignore doesn't list it, and the person
+	// didn't want kx to add it.
+	NoDockerfileEnvExposed = "env_exposed"
+)
 
 func (e *NoDockerfile) Error() string { return "no Dockerfile in " + e.Dir }
 
@@ -169,9 +261,13 @@ type DeployFailed struct {
 	App            string
 	Version        int
 	ServingVersion int
-	Reason         string
-	Code           string
-	NotStarting    *NotStarting
+	// RestoredAs is the version Kubernetix recorded when it put
+	// ServingVersion back after this deploy failed (an automatic
+	// rollback), 0 when it recorded none.
+	RestoredAs  int
+	Reason      string
+	Code        string
+	NotStarting *NotStarting
 }
 
 // NotStarting describes what kx saw of a version whose containers ran but
@@ -310,6 +406,38 @@ func (e *NotRollbackable) Error() string {
 // ErrTagExists means the registry already has the image tag kx pushed and
 // won't replace it (immutable tags).
 var ErrTagExists = errors.New("the registry already has that image tag")
+
+// TagTaken means the registry already has the tag Tag in the repository
+// Image (registry.kubernetix.ai/acme-corp/shop-api) for another commit's
+// image (or one that doesn't say), and kx never moves it. Digest is what
+// the tag holds, when kx knows. FromFlag says the tag came from --tag, not
+// from the commit's version tag. Raced says another image took the tag
+// while kx was placing it.
+type TagTaken struct {
+	Image, Tag, Digest string
+	FromFlag, Raced    bool
+}
+
+func (e *TagTaken) Error() string { return e.Image + ":" + e.Tag + " already holds another image" }
+
+// TagCheckFailed means kx couldn't find out whether the registry already
+// has the tag Tag in the repository Image, so it didn't push it. Cause is
+// one of the Check* values below; Err is the error itself, for logs.
+type TagCheckFailed struct {
+	Image, Tag, Cause string
+	Err               error
+}
+
+// Why a tag lookup failed.
+const (
+	CheckNetwork     = ""            // no answer, or one kx couldn't use
+	CheckRefused     = "refused"     // the registry refused the credential
+	CheckUnavailable = "unavailable" // the registry answered with a server error
+)
+
+func (e *TagCheckFailed) Error() string {
+	return "checking " + e.Image + ":" + e.Tag + ": " + errString(e.Err)
+}
 
 // ErrNoDigest means Docker pushed an image without reporting its digest,
 // so kx can't pin the deploy to the image it uploaded.

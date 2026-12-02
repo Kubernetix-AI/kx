@@ -18,7 +18,7 @@ func newTokenCmd(a *App) *cobra.Command {
 	tok := &cobra.Command{
 		Use:     "token",
 		Short:   "List and revoke API tokens",
-		GroupID: groupAccount,
+		GroupID: groupMore,
 		Long: `List and revoke API tokens. Tokens are created in the dashboard, by people
 signed in: Settings → API tokens, or for CI, the app's Deploy tab.`,
 		Example: `  kx token list
@@ -66,7 +66,7 @@ func runTokenList(ctx context.Context, a *App, cmd *cobra.Command, appFlag strin
 	if err != nil {
 		return err
 	}
-	c, err := s.Client()
+	c, err := s.Client(ctx)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func runTokenList(ctx context.Context, a *App, cmd *cobra.Command, appFlag strin
 		}
 		expires := "never"
 		if t.ExpiresAt != nil {
-			expires = ui.Date(*t.ExpiresAt)
+			expires = ui.Until(*t.ExpiresAt, now)
 		}
 		used := "never"
 		if t.LastUsedAt != nil {
@@ -141,7 +141,7 @@ func runTokenRevoke(ctx context.Context, a *App, cmd *cobra.Command, which strin
 	if err != nil {
 		return err
 	}
-	c, err := s.Client()
+	c, err := s.Client(ctx)
 	if err != nil {
 		return err
 	}
@@ -166,7 +166,11 @@ func runTokenRevoke(ctx context.Context, a *App, cmd *cobra.Command, which strin
 		return &kxerr.NoToken{Which: which, Org: org}
 	case 1:
 	default:
-		return &kxerr.Usage{What: fmt.Sprintf("%d tokens match %q.", len(matches), which), Fix: "Revoke one by its prefix (see kx token list): kx token revoke <prefix>"}
+		what := fmt.Sprintf("%d tokens match %q.", len(matches), which)
+		if mayBeSecret(which) {
+			what = fmt.Sprintf("%d tokens have the name kx token revoke was given (kx doesn't show it: it may be a secret).", len(matches))
+		}
+		return &kxerr.Usage{What: what, Fix: "Revoke one by its prefix (see kx token list): kx token revoke <prefix>"}
 	}
 	t := matches[0]
 	label := fmt.Sprintf("%s (%s)", t.Prefix, t.Name)
