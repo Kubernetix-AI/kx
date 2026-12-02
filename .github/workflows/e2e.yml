@@ -6,8 +6,8 @@
 # reads status and logs, then leaves the app live with one replica and
 # without its variable. See docs/RELEASING.md, "The e2e gate".
 #
-# It runs on pull requests from this repository's own branches (forks get no
-# secrets) that aren't drafts, by hand, and from the release workflow, which
+# It runs on pull requests from this repository's own branches that aren't
+# drafts (not forks or Dependabot, which get no Actions secrets), by hand, and from the release workflow, which
 # publishes nothing unless this passes on the tagged commit. Not on pushes to
 # main: the release checks the commit it releases, and the organization
 # allows 50 deploys a day (a run makes 5, or 3 with a kx older than 1.2). By
@@ -42,7 +42,8 @@ jobs:
     if: >-
       github.repository == 'Kubernetix-AI/kx' &&
       (github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft))
+      (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -68,7 +69,8 @@ jobs:
           if [ -z "$missing" ]; then
             echo "run=true" >>"$GITHUB_OUTPUT"
           elif [ "$EVENT" = pull_request ]; then
-            # Dependabot's pull requests get no Actions secrets.
+            # A pull request run without the secret (the job already skips
+            # forks and Dependabot, which get none) checks nothing.
             echo "::notice::No e2e run: this pull request's run has no $missing."
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
