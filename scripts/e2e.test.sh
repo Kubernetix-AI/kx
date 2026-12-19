@@ -79,7 +79,7 @@ url="https://kx-ci-e2e.example.test"
 printf '%s | GITHUB_ACTIONS=%s CI=%s token=%s tty=%s\n' "$*" "${GITHUB_ACTIONS:-}" "${CI:-}" \
   "$([ -n "${KX_TOKEN:-}" ] && echo set || echo unset)" "$([ -t 0 ] && echo yes || echo no)" >>"$FAKE_LOG"
 
-json=false help=false app="" repository="" yes=false image="" nodeploy=false
+json=false help=false app="" repository="" yes=false image="" nodeploy=false dryrun=false
 pos=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -93,6 +93,8 @@ while [ $# -gt 0 ]; do
     --timeout | --since) shift ;;
     --yes | -y) yes=true ;;
     --no-deploy) nodeploy=true ;;
+    --dry-run) dryrun=true ;;
+    --set | --secret | --leave-empty) shift ;;
     *) pos+=("$1") ;;
   esac
   shift
@@ -135,10 +137,12 @@ unknown() {
 if $help; then
   case "$cmd" in
     env | scale)
-      if [ "$mode" = 1.2 ]; then printf 'Usage:\n  kx %s [flags]\n' "$cmd"; else printf 'Usage:\n  kx [flags]\n  kx <command>\n'; fi ;;
+      if [ "$mode" != 1.1 ]; then printf 'Usage:\n  kx %s [flags]\n' "$cmd"; else printf 'Usage:\n  kx [flags]\n  kx <command>\n'; fi ;;
+    import)
+      if [ "$mode" = 1.3 ]; then printf 'Usage:\n  kx import FILE|- [flags]\n'; else printf 'Usage:\n  kx [flags]\n  kx <command>\n'; fi ;;
     deploy)
       printf 'Usage:\n  kx deploy [flags]\n\nOptions:\n      --app app   the app\n'
-      if [ "$mode" = 1.2 ]; then printf '      --tag tag   also push the image under this tag\n      --repository repository   the repository\n'; fi ;;
+      if [ "$mode" != 1.1 ]; then printf '      --tag tag   also push the image under this tag\n      --repository repository   the repository\n'; fi ;;
     *) printf 'Usage:\n  kx [flags]\n' ;;
   esac
   exit 0
@@ -154,7 +158,7 @@ case "$cmd" in
   status)
     r="$(live_replicas)"
     desired=""
-    if [ "$mode" = 1.2 ]; then desired=",\"desired\":$r"; fi
+    if [ "$mode" != 1.1 ]; then desired=",\"desired\":$r"; fi
     printf '{"app":"%s","app_id":"app-1","live_version":%s,"url":"%s","replicas":{"ready":%s,"total":%s%s},"deploys_today":{"used":%s,"limit":%s}}\n' \
       "$app" "$(version)" "$url" "$r" "$r" "$desired" "$(read_state used 0)" "${FAKE_LIMIT:-100}" ;;
   deploy)
@@ -175,13 +179,13 @@ case "$cmd" in
       exit 0
     fi
     if [ ! -f Dockerfile ]; then
-      if [ "$mode" = 1.2 ] && ! $ci && [ -t 0 ] && [ -t 2 ] && ! bug no-offer; then
+      if [ "$mode" != 1.1 ] && ! $ci && [ -t 0 ] && [ -t 2 ] && ! bug no-offer; then
         printf 'This folder has no Dockerfile.\nThis looks like a static site. Create one now? [Y/n] ' >&2
         IFS= read -r answer
         case "$answer" in "" | y | Y) ;; *) exit 2 ;; esac
         printf 'FROM nginx/nginx-unprivileged:1.30-alpine\nCOPY . /usr/share/nginx/html\n' >Dockerfile
         echo "Wrote $PWD/Dockerfile:" >&2
-      elif $ci && [ "$mode" = 1.2 ]; then
+      elif $ci && [ "$mode" != 1.1 ]; then
         echo "This folder has no Dockerfile, and kx writes one only on a terminal, outside CI." >&2
         exit 2
       else
@@ -195,7 +199,7 @@ case "$cmd" in
     digest="$(printf '%s %s' "$marker" "$v" | sha256sum | cut -c1-64)"
     image="registry.kubernetix.ai/${FAKE_ORG:-e2e-gi42}/$repo@sha256:$digest"
     tags="" version_tag=""
-    if [ "$mode" = 1.2 ]; then
+    if [ "$mode" != 1.1 ]; then
       commit="$(git rev-parse HEAD | cut -c1-12)"
       version_tag="$(git tag --points-at HEAD | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9].*\)$/\1/p' | head -n 1)"
       if bug no-version-tag; then version_tag=""; fi
@@ -213,7 +217,7 @@ case "$cmd" in
       echo "$url"
     fi ;;
   env)
-    [ "$mode" = 1.2 ] || unknown env
+    [ "$mode" != 1.1 ] || unknown env
     case "$sub" in
       "" | list)
         names="$(sed 's/.*/"&"/' "$S/env" 2>/dev/null | paste -sd, -)"
@@ -242,7 +246,7 @@ case "$cmd" in
         exit 2 ;;
     esac ;;
   scale)
-    [ "$mode" = 1.2 ] || unknown scale
+    [ "$mode" != 1.1 ] || unknown scale
     echo "$sub" >"$S/replicas"
     if $nodeploy; then
       printf '{"app":"%s","replicas":%s,"saved":true,"deployed":false}\n' "$app" "$sub"
@@ -262,6 +266,38 @@ case "$cmd" in
     echo "$url" ;;
   logs)
     if ! bug no-logs; then cat "$S/requests" 2>/dev/null || true; fi ;;
+  import)
+    [ "$mode" = 1.3 ] || unknown import
+    # refuse CODE EXIT MESSAGE: kx's error, as JSON with --json.
+    refuse() {
+      if $json; then printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$3"; else echo "$3" >&2; fi
+      exit "$2"
+    }
+    name="$(sed -n 's/^  name: //p' "$sub" | head -n 1)"
+    canary="$(sed -n 's/^ *value: //p' "$sub" | head -n 1)"
+    if bug import-off; then refuse import_not_available 4 "Importing Kubernetes files isn't available for e2e-gi42 yet."; fi
+    if $yes && ! bug import-yes-creates; then
+      refuse token_not_allowed 3 "The token in the KX_TOKEN secret can only deploy kx-ci-e2e, so it can't create apps."
+    fi
+    echo "We keep a copy of this file to improve import, with secret and environment variable values removed. We delete it after 90 days." >&2
+    if bug import-print-canary; then echo "LOG_LEVEL is $canary" >&2; fi
+    if $dryrun && $json; then
+      dry=',"dry_run":true'
+      if bug import-json-keys; then dry=""; fi
+      printf '{"import_id":"4f6c2a8e-1b3d-4c5e-9f70-0a1b2c3d4e5f","file":{"bytes":%s,"documents":2},' "$(wc -c <"$sub")"
+      printf '"apps":[{"name":"%s","kind":"Deployment","line":1,"importable":true,"chosen":true}],' "$name"
+      printf '"rows":[{"label":"imported","code":"name.imported","field":"name","line":4,"creates":"app %s","reason":"from Deployment %s"}],' "$name" "$name"
+      printf '"inputs_needed":[{"key":"secret.DB_URL","kind":"secret","line":40,"code":"secret.missing"}],"offer":{"shown":false,"triggers":[]},"created":null%s}\n' "$dry"
+    elif $dryrun; then
+      printf 'LABEL        LINE  WHAT WE CREATE  WHY\nimported     4     app %s  from Deployment %s\n' "$name" "$name"
+      printf "needs input  40    secret DB_URL   DB_URL: Secret %s-db isn't in this file\n" "$name"
+    elif $yes; then
+      echo "$url"
+    elif bug import-input-exit-0; then
+      echo "Nothing was created. To create and deploy it, run again with --yes." >&2
+    else
+      refuse import_input_needed 2 "$name needs a value before kx can create it: secret.DB_URL."
+    fi ;;
   *) unknown "$cmd" ;;
 esac
 EOF
@@ -337,8 +373,9 @@ for line in "PASS version: kx 1.2.0" "PASS token:" "PASS mistyped-command:" "PAS
   expect_in "kx 1.2: ${line%%:*}" "$line" "$TMP/full.out"
 done
 expect_not_in "kx 1.2: nothing fails" "FAIL " "$TMP/full.out"
-expect_not_in "kx 1.2: nothing is skipped" "SKIP " "$TMP/full.out"
-expect_in "kx 1.2: the summary counts the checks and the deploys" "e2e: 20 passed, 0 failed, 0 skipped; deploys: 5 this run, 95 of 100 left today in e2e-gi42" "$TMP/full.out"
+expect_eq "kx 1.2: only kx 1.3's import is skipped" "SKIP import: kx 1.2.0 has no kx import (kx 1.3 added it), so this check is skipped" "$(grep 'SKIP ' "$TMP/full.out")"
+expect_in "kx 1.2: the summary counts the checks and the deploys" "e2e: 20 passed, 0 failed, 1 skipped; deploys: 5 this run, 95 of 100 left today in e2e-gi42" "$TMP/full.out"
+expect_not_in "kx 1.2: kx import isn't run" "import k8s.yaml" "$TMP/full.calls"
 expect_eq "kx 1.2: the platform saw 5 deploys" 5 "$(state_of full used)"
 expect_not_in "kx 1.2: no --image deploy once kx wrote a Dockerfile" "--image" "$TMP/full.calls"
 expect_in "kx 1.2: kx env unset only saves" "env unset KX_E2E_VAR --app kx-ci-e2e --no-deploy --json" "$TMP/full.calls"
@@ -365,7 +402,49 @@ echo "# a pull request run on GitHub: kx must still deploy"
 e2e run pr GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY="$TMP/pr.summary"
 expect_eq "pull request: the run passes (kx runs as a generic CI)" 0 "$(rc_of pr)"
 expect_in "pull request: the job summary has a table" "| PASS | deploy |" "$TMP/pr.summary"
-expect_in "pull request: a skip-free run says so in the summary" "20 passed, 0 failed, 0 skipped; deploys: 5 this run" "$TMP/pr.summary"
+expect_in "pull request: the summary counts the checks" "20 passed, 0 failed, 1 skipped; deploys: 5 this run" "$TMP/pr.summary"
+
+echo "# kx 1.3: kx import reads a file, prints no value from it, and creates nothing"
+e2e run v13 FAKE_MODE=1.3
+expect_eq "kx 1.3: the run passes" 0 "$(rc_of v13)"
+for line in "PASS version: kx 1.3.0" "PASS import-dry-run: kx import --dry-run showed 2 rows for app kx-e2e-import-4242-1" \
+  "PASS import-json:" "PASS import-input:" "PASS import-yes:" "PASS env-set:" "PASS logs:"; do
+  expect_in "kx 1.3: ${line%%:*}" "$line" "$TMP/v13.out"
+done
+expect_not_in "kx 1.3: nothing fails" "FAIL " "$TMP/v13.out"
+expect_not_in "kx 1.3: nothing is skipped" "SKIP " "$TMP/v13.out"
+expect_in "kx 1.3: the summary counts the checks; kx import doesn't deploy" "e2e: 24 passed, 0 failed, 0 skipped; deploys: 5 this run" "$TMP/v13.out"
+expect_in "kx 1.3: kx import runs as any CI, with the token" "import k8s.yaml --dry-run | GITHUB_ACTIONS= CI=true token=set tty=no" "$TMP/v13.calls"
+expect_in "kx 1.3: --yes is tried" "import k8s.yaml --yes --json |" "$TMP/v13.calls"
+expect_in "kx 1.3: the file has a value in a Secret's data" "kind: Secret" "$TMP/v13.work/import/k8s.yaml"
+expect_in "kx 1.3: and an input kx must ask for" "name: kx-e2e-import-4242-1-db" "$TMP/v13.work/import/k8s.yaml"
+canary="$(sed -n 's/^ *value: \(kxcanary-[0-9a-f]*\)-env$/\1/p' "$TMP/v13.work/import/k8s.yaml")"
+expect_eq "kx 1.3: the file's values are a random canary" 25 "${#canary}"
+expect_in "kx 1.3: the Secret's data is base64" "api-key: $(printf '%s-data' "$canary" | base64 | tr -d '\n')" "$TMP/v13.work/import/k8s.yaml"
+expect_not_in "kx 1.3: the canary is never in the run's output" "$canary" "$TMP/v13.out"
+if command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null; then
+  expect_eq "kx 1.3: the file is YAML with two objects" "Deployment Secret" \
+    "$(python3 -c 'import sys, yaml; print(" ".join(d["kind"] for d in yaml.safe_load_all(open(sys.argv[1]))))' "$TMP/v13.work/import/k8s.yaml")"
+fi
+
+echo "# kx import's mistakes"
+e2e run import-canary FAKE_MODE=1.3 FAKE_BUG=import-print-canary
+expect_eq "a printed canary fails the run" 1 "$(rc_of import-canary)"
+for step in import-dry-run import-json import-input; do
+  expect_in "a printed canary fails $step" "FAIL $step: kx import" "$TMP/import-canary.out"
+done
+e2e run import-off FAKE_MODE=1.3 FAKE_BUG=import-off
+expect_in "an organization Kubernetix doesn't import for fails, and says what's needed" \
+  "FAIL import-dry-run: kx import --dry-run exited 4: Importing Kubernetes files isn't available for e2e-gi42 yet. Kubernetix must import files for e2e-gi42 (YAML_IMPORT, and the organization on YAML_IMPORT_ORGS)" "$TMP/import-off.out"
+expect_not_in "after that, the other import checks aren't run" "import-json" "$TMP/import-off.out"
+e2e run import-keys FAKE_MODE=1.3 FAKE_BUG=import-json-keys
+expect_in "--json without dry_run fails" "FAIL import-json:" "$TMP/import-keys.out"
+e2e run import-input FAKE_MODE=1.3 FAKE_BUG=import-input-exit-0
+expect_in "a missing input in CI must exit 2" "FAIL import-input: kx import in CI with an input missing exited 0" "$TMP/import-input.out"
+e2e run import-yes FAKE_MODE=1.3 FAKE_BUG=import-yes-creates
+expect_in "--yes with a token for one app must exit 3" "FAIL import-yes: kx import --yes with a token for one app exited 0" "$TMP/import-yes.out"
+e2e run import-missing FAKE_MODE=1.2 FAKE_VERSION=1.3.0
+expect_in "a kx 1.3.0 without kx import fails" "FAIL import: kx 1.3.0 has no kx import, which kx 1.3 added" "$TMP/import-missing.out"
 
 echo "# kx 1.1: kx 1.2's checks are skipped"
 e2e run old FAKE_MODE=1.1 FAKE_VERSION=1.1.1-0.20261129061246-d647595d551b
