@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 1.4.0
+
+### AI agents: kx mcp
+
+- `kx mcp` is an MCP (Model Context Protocol) server on standard input and output, so an AI
+  agent (Claude Code, Cursor, VS Code, Claude Desktop) can manage your apps with your kx login:
+  `claude mcp add kubernetix -- kx mcp`. Eight tools: `list_apps`, `get_app`, `app_status`,
+  `get_logs` and `usage` read; `deploy`, `rollback` and `set_env` change an app, and say so to
+  the agent so it can ask first. None deletes anything.
+- Tools name the app by its id every time; `KX_APP` and `.kx.json` never choose one. The login
+  is resolved as for every command, again for each tool call; kx mcp never logs in by itself,
+  and without a login each tool says to run `kx login`.
+- Errors reach the agent as tool results with kx's code, sentence and fix, the token's prefix
+  and name, and `retry_after_seconds` on a rate limit. `set_env` says `"saved": true` when the
+  change was saved but the deploy after it failed. `app_status` still answers when the
+  deployments or replicas can't be read, and says which in `warnings`. A rollback is sent once,
+  as with `kx rollback`, and refused while a deploy is in progress.
+- Standard output carries only the protocol. Nothing kx mcp writes holds a whole token (the
+  app's log lines included) or a variable's value.
+- Speaks MCP 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A 2026-07-28 client's
+  `server/discover` probe gets "method not found", and the client falls back to `initialize`.
+
 ## 1.2.0
 
 ### Fewer steps to a first deploy

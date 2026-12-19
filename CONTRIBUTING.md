@@ -42,6 +42,7 @@ git diff cmd/testdata
 | `internal/ui` | Output: progress on stderr, results on stdout, spinner, prompts, `--json`, token redaction. |
 | `internal/ci` | Recognises GitHub Actions, GitLab CI, Bitbucket Pipelines and generic CI. |
 | `internal/kxerr` | Errors kx raises itself. |
+| `internal/mcp` | `kx mcp`: the MCP server (JSON-RPC 2.0 over standard input and output) and its tools. |
 | `internal/version` | The build stamp set with `-ldflags`. |
 | `internal/browser`, `internal/uuid` | Small helpers. |
 
