@@ -287,6 +287,22 @@ included. The README now says how to allow the five read tools by name, and only
   `.claude/settings.json`: its allow rules apply to everyone in the project, and only after
   each person trusts the folder.
 
+## `KX_TOKEN` in a client's configuration
+
+The README first gave `"env": {"KX_TOKEN": "${env:KX_TOKEN}"}` for every client; that is
+VS Code's form. It now gives one form per client whose docs (fetched 2026-12-19) say how:
+
+- **Claude Code** `.mcp.json`: `${VAR}` or `${VAR:-default}` "in a server's `command`,
+  `args`, `env`, `url`, or `headers` value" (code.claude.com/docs/en/mcp, "Environment
+  variable expansion in .mcp.json").
+- **VS Code** `.vscode/mcp.json` (editor-managed): `${env:NAME}`; the portable Copilot format
+  takes `${NAME}` (code.visualstudio.com/docs/agents/reference/mcp-configuration, the table
+  of differences between the two formats).
+- **Left out:** Claude Desktop, whose only documented `env` example holds literal values
+  (modelcontextprotocol.io, "Connect to local MCP servers"), and Cursor, whose docs URL now
+  redirects to another product's page, so I couldn't confirm its syntax from Cursor's own
+  docs. For those, `KX_TOKEN` in the environment kx mcp starts in is the documented route.
+
 ## E2E script (TEST-1)
 
 `scripts/e2e_mcp_test.sh run <kx>` takes `scripts/e2e.sh`'s environment (`KX_TOKEN`, never

@@ -439,9 +439,12 @@ entry, VS Code (`.vscode/mcp.json`) the second:
   tools included, until you allow it: see below.
 - **Tools name the app by id**, from `list_apps`, every time: `KX_APP` and the folder's
   `.kx.json` never choose one. The login is the usual one: `--org`, `KX_ORG`, `.kx.json`,
-  your last login, or `KX_TOKEN` (for an agent in CI: `"env": {"KX_TOKEN": "${env:KX_TOKEN}"}`).
-  kx mcp reads it again for each tool call, so a `kx login` while it runs is picked up, and
-  without one each tool says to run `kx login`. kx mcp never logs in by itself.
+  your last login, or `KX_TOKEN` in kx mcp's environment. For an agent in CI, keep the token
+  in a CI secret and have the client hand it on by name in the server's `env` (never write the
+  token itself there): `"KX_TOKEN": "${KX_TOKEN}"` in Claude Code's `.mcp.json`,
+  `"KX_TOKEN": "${env:KX_TOKEN}"` in VS Code's `.vscode/mcp.json`. kx mcp reads the login
+  again for each tool call, so a `kx login` while it runs is picked up, and without one each
+  tool says to run `kx login`. kx mcp never logs in by itself.
 - **Permissions.** The token's permissions apply as for every command: `deploy` and
   `rollback` need Deploy, `set_env` needs Configure to save and Deploy to deploy. When the
   save works and the deploy doesn't, `set_env` says `"saved": true` with the deploy's error.
