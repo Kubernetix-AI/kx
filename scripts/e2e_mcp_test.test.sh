@@ -85,8 +85,13 @@ S="$FAKE_STATE"
 bugs=",${FAKE_BUG:-},"
 bug() { case "$bugs" in *",$1,"*) return 0 ;; esac; return 1; }
 version="${FAKE_VERSION:-1.4.0}"
+which_token() {
+  if [ -z "${KX_TOKEN:-}" ]; then echo unset
+  elif [ -n "${FAKE_CREATE_TOKEN:-}" ] && [ "$KX_TOKEN" = "$FAKE_CREATE_TOKEN" ]; then echo create
+  else echo set; fi
+}
 printf '%s | GITHUB_ACTIONS=%s CI=%s token=%s tty=%s\n' "$*" "${GITHUB_ACTIONS:-}" "${CI:-}" \
-  "$([ -n "${KX_TOKEN:-}" ] && echo set || echo unset)" "$([ -t 0 ] && echo yes || echo no)" >>"$FAKE_LOG"
+  "$(which_token)" "$([ -t 0 ] && echo yes || echo no)" >>"$FAKE_LOG"
 
 case "$*" in
   "version --json")
@@ -109,7 +114,7 @@ send() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
 content() { send "$1" "$(jq -cn --arg t "$2" --argjson e "$3" '{content: [{type: "text", mimeType: "application/json", text: $t}], isError: $e}')"; }
 
 tools() {
-  local names="list_apps get_app app_status get_logs usage deploy rollback set_env"
+  local names="list_apps get_app app_status get_logs usage create_app deploy rollback set_env"
   bug missing-tool && names="${names% set_env}"
   bug delete-tool && names+=" delete_app"
   local n ro list="[]"
@@ -120,6 +125,17 @@ tools() {
     list="$(jq -c --arg n "$n" --argjson ro "$ro" '. + [{name: $n, inputSchema: {type: "object"}, annotations: {readOnlyHint: $ro}}]' <<<"$list")"
   done
   printf '{"tools":%s}' "$list"
+}
+
+# new_deployments: the created app's first deploy, live on the second look.
+new_deployments() {
+  local looks
+  looks=$(($(read_state newlooks 0) + 1))
+  echo "$looks" >"$S/newlooks"
+  local st=pending
+  [ "$looks" -ge 2 ] && st=ready
+  bug new-app-fails && st=failed
+  printf '[{"id":"dep-n1","version":1,"status":"%s"}]' "$st"
 }
 
 deployments() {
@@ -180,11 +196,29 @@ while IFS= read -r line; do
             content "$id" "$(app_json)" false
           fi ;;
         app_status)
+          if [ "$app_id" = app-new ]; then
+            content "$id" "{\"app\":{\"id\":\"app-new\",\"name\":\"$(cat "$S/created")\"},\"deployments\":$(new_deployments)}" false
+            continue
+          fi
           warn=""
           bug status-warning && warn=',"warnings":[{"call":"list_replicas","error":"token_not_allowed","message":"no"}]'
           content "$id" "{\"app\":$(app_json),\"deployments\":$(deployments),\"replicas\":[{\"name\":\"pod-a\",\"ready\":true}]$warn}" false ;;
         get_logs) content "$id" "{\"app_id\":\"$app_id\",\"since\":\"1h\",\"limit\":20,\"count\":1,\"lines\":[{\"time\":\"2026-12-19T10:00:00Z\",\"line\":\"GET / 200\"}]}" false ;;
         usage) content "$id" "{\"org_id\":\"org-1\",\"plan\":\"hobby\",\"usage\":{\"deployments_today\":{\"current\":$(read_state used 0),\"limit\":${FAKE_LIMIT:-100}}}}" false ;;
+        create_app)
+          new="$(jq -r '.params.arguments.name' <<<"$line")"
+          if [ "$(which_token)" != create ] || bug create-refused; then
+            content "$id" '{"error":"token_app_mismatch","message":"This token can'"'"'t create apps: creating one needs a token for every app in the organization, with the deploy permission.","fix":"Use your kx login.","status":403}' true
+          elif bug create-no-deploy; then
+            echo "$new" >"$S/created"
+            content "$id" '{"error":"deploy_limit_reached","message":"Kubernetix created the app (app_id app-new), but its first deploy didn'"'"'t start.","app_created":true,"app_id":"app-new","deployed":false}' true
+          else
+            echo "$new" >"$S/created"
+            echo $(($(read_state used 0) + 1)) >"$S/used"
+            leak=""
+            bug leak-create-token && leak=",\"note\":\"token $KX_TOKEN\""
+            content "$id" "{\"app\":{\"id\":\"app-new\",\"name\":\"$new\",\"url\":\"https://$new.example.test\"},\"deployment\":{\"id\":\"dep-n1\",\"version\":1,\"status\":\"pending\"}$leak}" false
+          fi ;;
         deploy)
           if bug deploy-refused; then
             content "$id" '{"error":"token_not_allowed","message":"This token doesn'"'"'t have the Deploy permission.","fix":"Use a token with Deploy.","status":403}' true
@@ -246,7 +280,7 @@ expect_eq "kx 1.4: the run passes" 0 "$(rc_of full)"
 for line in \
   "PASS version: kx 1.4.0 has kx mcp" \
   "PASS initialize: kx mcp answers initialize with 2025-11-25 as kubernetix 1.4.0" \
-  "PASS tools-list: tools/list has the eight tools, none that deletes; readOnlyHint only on app_status get_app get_logs list_apps usage" \
+  "PASS tools-list: tools/list has the nine tools, none that deletes; readOnlyHint only on app_status get_app get_logs list_apps usage" \
   "PASS list-apps: list_apps finds kx-ci-e2e (app-1) among 1 app(s): This token is for one app, so only that app is listed." \
   "PASS get-app: get_app shows kx-ci-e2e at https://kx-ci-e2e.example.test, status ready, 1 variable(s) with values hidden" \
   "PASS app-status: app_status shows 1 recent deployment(s) (newest: v8 ready) and 1 replica(s)" \
@@ -256,17 +290,19 @@ for line in \
   "PASS deploy: deploy of nginx/nginx-unprivileged:1.30-alpine started v9 (dep-9), status pending" \
   "PASS deploy-live: app_status shows dep-9 ready after" \
   "PASS deploy-url: https://kx-ci-e2e.example.test answers 200 with the page of nginx/nginx-unprivileged:1.30-alpine" \
-  "PASS secrets: no kx mcp session printed the token"; do
+  "SKIP create-app: not run: create_app makes a new app that only a person can delete. Set KX_E2E_CREATE_APP" \
+  "PASS secrets: no kx mcp session printed a token"; do
   expect_in "kx 1.4: ${line%%:*}" "$line" "$TMP/full.out"
 done
 expect_not_in "kx 1.4: nothing fails" "FAIL " "$TMP/full.out"
-expect_not_in "kx 1.4: nothing is skipped" "SKIP " "$TMP/full.out"
-expect_in "kx 1.4: the summary counts the checks and the deploy" "e2e mcp: 13 passed, 0 failed, 0 skipped; deploys: 1 this run, 99 of 100 left today in e2e-gi42" "$TMP/full.out"
+expect_eq "kx 1.4: only create-app is skipped" 1 "$(grep -c '^SKIP ' "$TMP/full.out")"
+expect_in "kx 1.4: the summary counts the checks and the deploy" "e2e mcp: 13 passed, 0 failed, 1 skipped; deploys: 1 this run, 99 of 100 left today in e2e-gi42" "$TMP/full.out"
+expect_not_in "kx 1.4: create_app isn't called without the opt-in" "call create_app" "$TMP/full.calls"
 expect_eq "kx 1.4: the platform saw one deploy" 1 "$(state_of full used)"
 expect_eq "kx 1.4: the deploy was the base image" nginx/nginx-unprivileged:1.30-alpine "$(state_of full dep)"
 expect_not_in "kx 1.4: the token is never printed" "$FAKE_TOKEN" "$TMP/full.out"
 expect_in "kx 1.4: kx mcp runs as a CI, without a terminal, with the token" "mcp | GITHUB_ACTIONS= CI=true token=set tty=no" "$TMP/full.calls"
-expect_not_in "kx 1.4: no tool that changes an app but deploy is called" "call rollback" "$TMP/full.calls"
+expect_not_in "kx 1.4: rollback is never called" "call rollback" "$TMP/full.calls"
 expect_not_in "kx 1.4: set_env is never called" "call set_env" "$TMP/full.calls"
 expect_eq "kx 1.4: one deploy call" 1 "$(grep -c '^call deploy$' "$TMP/full.calls")"
 expect_in "kx 1.4: the job summary has a table" "| PASS | deploy |" "$TMP/full.summary"
@@ -291,9 +327,9 @@ expect_in "after a failed initialize, the rest is skipped" "SKIP deploy: not run
 expect_in "after a failed initialize, nothing is deployed" "deploys: 0 this run" "$TMP/oldver.out"
 
 e2e lesstools FAKE_BUG=missing-tool
-expect_in "a missing tool fails tools-list" 'FAIL tools-list: tools/list gave "app_status deploy get_app get_logs list_apps rollback usage"' "$TMP/lesstools.out"
+expect_in "a missing tool fails tools-list" 'FAIL tools-list: tools/list gave "app_status create_app deploy get_app get_logs list_apps rollback usage"' "$TMP/lesstools.out"
 e2e delete FAKE_BUG=delete-tool
-expect_in "a tool that deletes fails tools-list" "FAIL tools-list: tools/list gave \"app_status delete_app deploy" "$TMP/delete.out"
+expect_in "a tool that deletes fails tools-list" "FAIL tools-list: tools/list gave \"app_status create_app delete_app deploy" "$TMP/delete.out"
 expect_eq "a tool that deletes: nothing deployed" "" "$(state_of delete used)"
 e2e writable FAKE_BUG=writable-read
 expect_in "a read tool not marked read-only fails" "FAIL tools-list: readOnlyHint is wrong for: get_logs" "$TMP/writable.out"
@@ -309,7 +345,7 @@ expect_in "a variable's value shown fails get-app" "FAIL get-app: get_app showed
 
 e2e leak FAKE_BUG=leak-token
 expect_eq "a printed token fails the run" 1 "$(rc_of leak)"
-expect_in "a printed token names the session" "FAIL secrets: kx mcp printed the token in: reads" "$TMP/leak.out"
+expect_in "a printed token names the session" "FAIL secrets: kx mcp printed a token in: reads" "$TMP/leak.out"
 expect_not_in "a printed token is masked in the run's output" "$FAKE_TOKEN" "$TMP/leak.out"
 
 e2e rpc FAKE_BUG=invalid-as-rpc
@@ -323,7 +359,7 @@ expect_eq "no daily limit passes" 0 "$(rc_of quota)"
 expect_in "no daily limit says so" "PASS usage: usage shows plan hobby, with no daily deploy limit" "$TMP/quota.out"
 mkdir -p "$TMP/spent.state" && echo 5 >"$TMP/spent.state/used"
 e2e spent FAKE_LIMIT=5
-expect_in "no deploys left fails before deploying" "FAIL usage: no deploys are left today in e2e-gi42 (5 of 5 started); this run needs 1" "$TMP/spent.out"
+expect_in "no deploys left fails before deploying" "FAIL usage: 0 deploys are left today in e2e-gi42 (5 of 5 started); this run needs 1" "$TMP/spent.out"
 expect_in "no deploys left: the deploy is skipped" "SKIP deploy: not run, because usage failed" "$TMP/spent.out"
 expect_eq "no deploys left: none made" 5 "$(state_of spent used)"
 
@@ -340,6 +376,50 @@ expect_in "a deployment that never goes live fails after the timeout" "FAIL depl
 
 e2e stale FAKE_BUG=stale-site
 expect_in "a live deployment whose page isn't served fails" "FAIL deploy-url: https://kx-ci-e2e.example.test answered 200 without the page of nginx/nginx-unprivileged:1.30-alpine" "$TMP/stale.out"
+
+# create_app, only with KX_E2E_CREATE_APP, and with its own token.
+CREATE_TOKEN="kx_e2ecreate000000000000000000000000000000000fake"
+e2e create KX_E2E_CREATE_APP=kx-e2e-new KX_E2E_CREATE_TOKEN="$CREATE_TOKEN" FAKE_CREATE_TOKEN="$CREATE_TOKEN"
+expect_eq "opt-in create: the run passes" 0 "$(rc_of create)"
+expect_in "opt-in create: create_app makes the app" "PASS create-app: create_app made kx-e2e-new (app-new) and started its first deploy (dep-n1), status pending" "$TMP/create.out"
+expect_in "opt-in create: it goes live" "PASS create-app-live: app_status shows dep-n1 ready after" "$TMP/create.out"
+expect_in "opt-in create: the app left behind is a warning" "WARN create-app: kx-e2e-new (app-new) is left in e2e-gi42: kx mcp can't delete apps, so a person must delete it in the dashboard" "$TMP/create.out"
+expect_in "opt-in create: two deploys" "e2e mcp: 15 passed, 0 failed, 0 skipped; deploys: 2 this run, 98 of 100 left today" "$TMP/create.out"
+expect_in "opt-in create: create_app runs with the create token" "mcp | GITHUB_ACTIONS= CI=true token=create tty=no" "$TMP/create.calls"
+expect_eq "opt-in create: create_app is called once" 1 "$(grep -c '^call create_app$' "$TMP/create.calls")"
+expect_not_in "opt-in create: the create token is never printed" "$CREATE_TOKEN" "$TMP/create.out"
+expect_not_in "opt-in create: the e2e token is never printed" "$FAKE_TOKEN" "$TMP/create.out"
+
+e2e create-gh GITHUB_ACTIONS=true KX_E2E_CREATE_APP=kx-e2e-new KX_E2E_CREATE_TOKEN="$CREATE_TOKEN" FAKE_CREATE_TOKEN="$CREATE_TOKEN"
+expect_in "opt-in create on GitHub: the app left behind is a warning annotation" "::warning title=e2e mcp create-app::kx-e2e-new (app-new) is left in e2e-gi42" "$TMP/create-gh.out"
+
+e2e create-onetoken KX_E2E_CREATE_APP=kx-e2e-new
+expect_eq "opt-in create with the one-app e2e token fails" 1 "$(rc_of create-onetoken)"
+expect_in "opt-in create with the one-app token says why" "FAIL create-app: create_app kx-e2e-new failed: token_app_mismatch: This token can't create apps" "$TMP/create-onetoken.out"
+expect_not_in "opt-in create refused: nothing is left behind" "WARN create-app" "$TMP/create-onetoken.out"
+
+e2e create-nodeploy KX_E2E_CREATE_APP=kx-e2e-new KX_E2E_CREATE_TOKEN="$CREATE_TOKEN" FAKE_CREATE_TOKEN="$CREATE_TOKEN" FAKE_BUG=create-no-deploy
+expect_in "created without a deploy fails" "FAIL create-app: create_app kx-e2e-new failed: deploy_limit_reached: Kubernetix created the app (app_id app-new)" "$TMP/create-nodeploy.out"
+expect_in "created without a deploy: the app left behind is a warning" "WARN create-app: kx-e2e-new was created (app id app-new) though its first deploy didn't start; a person must delete it in the dashboard" "$TMP/create-nodeploy.out"
+expect_in "created without a deploy: deploy-live of the new app is skipped" "deploys: 2 this run" "$TMP/create-nodeploy.out"
+
+e2e create-fails KX_E2E_CREATE_APP=kx-e2e-new KX_E2E_CREATE_TOKEN="$CREATE_TOKEN" FAKE_CREATE_TOKEN="$CREATE_TOKEN" FAKE_BUG=new-app-fails
+expect_in "a created app whose deploy fails fails create-app-live" "FAIL create-app-live: app_status shows dep-n1 failed" "$TMP/create-fails.out"
+
+e2e create-leak KX_E2E_CREATE_APP=kx-e2e-new KX_E2E_CREATE_TOKEN="$CREATE_TOKEN" FAKE_CREATE_TOKEN="$CREATE_TOKEN" FAKE_BUG=leak-create-token
+expect_in "a printed create token fails secrets" "FAIL secrets: kx mcp printed a token in: create-app" "$TMP/create-leak.out"
+expect_not_in "a printed create token is masked" "$CREATE_TOKEN" "$TMP/create-leak.out"
+
+mkdir -p "$TMP/create-quota.state" && echo 99 >"$TMP/create-quota.state/used"
+e2e create-quota KX_E2E_CREATE_APP=kx-e2e-new KX_E2E_CREATE_TOKEN="$CREATE_TOKEN" FAKE_CREATE_TOKEN="$CREATE_TOKEN"
+expect_in "opt-in create needs two deploys left" "FAIL usage: 1 deploys are left today in e2e-gi42 (99 of 100 started); this run needs 2" "$TMP/create-quota.out"
+expect_not_in "opt-in create with one deploy left creates nothing" "call create_app" "$TMP/create-quota.calls"
+
+rc=0
+env -i PATH="$PATH" KX_TOKEN="$FAKE_TOKEN" KX_E2E_APP=kx-ci-e2e KX_E2E_CREATE_APP=kx-ci-e2e KX_E2E_WORK="$TMP/sameapp.work" \
+  bash "$SCRIPT" run "$FAKEBIN/kx" >"$TMP/sameapp.out" 2>&1 || rc=$?
+expect_eq "KX_E2E_CREATE_APP naming the e2e app exits 2" 2 "$rc"
+expect_in "KX_E2E_CREATE_APP naming the e2e app says why" "KX_E2E_CREATE_APP must name a new app, not kx-ci-e2e." "$TMP/sameapp.out"
 
 # The settings the script needs.
 rc=0

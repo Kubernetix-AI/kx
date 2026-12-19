@@ -12,6 +12,11 @@
 #   KX_E2E_TIMEOUT      how long the deploy may take to go live (default: 8m)
 #   KX_E2E_BASE_IMAGE   the image deployed, as scripts/e2e.sh deploys it with
 #                       --image (its page says "Welcome to nginx")
+#   KX_E2E_CREATE_APP   opt-in: the name of a NEW app for create_app to make
+#                       (default: unset, and create_app isn't called)
+#   KX_E2E_CREATE_TOKEN the token create_app uses: one for all apps, with
+#                       Deploy (default: KX_TOKEN, which, limited to the e2e
+#                       app, can't create apps; never printed)
 #
 # kx mcp speaks JSON-RPC on standard input and output. Each check starts
 # kx mcp without a terminal (CI=true, GITHUB_ACTIONS unset), sends initialize
@@ -20,7 +25,7 @@
 # kx mcp reads the login again for each tool call, so one session per check
 # is what an agent sees too.
 #
-# The checks: initialize, tools/list (the eight tools, the five read tools
+# The checks: initialize, tools/list (the nine tools, the five read tools
 # marked read-only, none that deletes), list_apps finding the app, get_app
 # (no variable's value shown), app_status, get_logs, usage, arguments that
 # don't fit a tool (an isError result, not a JSON-RPC error), one deploy of
@@ -34,12 +39,19 @@
 # The run deploys once and leaves the app live with KX_E2E_BASE_IMAGE, as
 # scripts/e2e.sh's own --image deploy does. It isn't part of the e2e gate:
 # no workflow runs it.
+#
+# create_app makes an app that only a person can delete (kx mcp deletes
+# nothing), so the run calls it only when KX_E2E_CREATE_APP names a new app:
+# then create_app makes it from KX_E2E_BASE_IMAGE (a second deploy) and
+# app_status waits for it to go live. The run leaves that app in place and
+# says so; deleting it, in the dashboard, is left to a person. Without
+# KX_E2E_CREATE_APP the create-app check is skipped.
 set -uo pipefail
 
 FEATURES_SINCE=1.4
 PROTOCOL=2025-11-25
 READ_TOOLS="app_status get_app get_logs list_apps usage"
-ALL_TOOLS="app_status deploy get_app get_logs list_apps rollback set_env usage"
+ALL_TOOLS="app_status create_app deploy get_app get_logs list_apps rollback set_env usage"
 INITIALIZED='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 
 PASSED=0
@@ -99,6 +111,11 @@ skip() {
   row SKIP "$1" "$2"
 }
 
+warn() {
+  printf 'WARN %s: %s\n' "$1" "$2"
+  annotate warning "$1" "$2"
+}
+
 # fail_needed STEP MESSAGE: a check that later checks need failed, so they
 # are skipped.
 fail_needed() {
@@ -137,14 +154,15 @@ seconds_of() {
 }
 
 # show STEP: print what kx mcp answered for STEP, indented (and folded on
-# GitHub), with the token masked.
+# GitHub), with the tokens masked.
 show() {
   local f line
   [ "${GITHUB_ACTIONS:-}" = true ] && printf '::group::kx mcp output: %s\n' "$1"
   for f in "$LOGS/$1.err" "$LOGS/$1.out"; do
     [ -s "$f" ] || continue
     while IFS= read -r line || [ -n "$line" ]; do
-      printf '    %s\n' "${line//"$KX_TOKEN"/***}"
+      line="${line//"$KX_TOKEN"/***}"
+      printf '    %s\n' "${line//"$CREATE_TOKEN"/***}"
     done <"$f"
   done
   [ "${GITHUB_ACTIONS:-}" = true ] && echo '::endgroup::'
@@ -162,18 +180,20 @@ kx_ci() {
 has_mcp() { "$KX" mcp --help 2>/dev/null | grep -q "^  kx mcp\( \|$\)"; }
 
 # mcp STEP REQUEST...: one kx mcp session, as an agent starts it: initialize,
-# notifications/initialized, then each REQUEST. Sets RC, OUT (the answers)
-# and ERR, and notes a session that printed the token.
+# notifications/initialized, then each REQUEST, with KX_TOKEN (or, with
+# AS=create, KX_E2E_CREATE_TOKEN). Sets RC, OUT (the answers) and ERR, and
+# notes a session that printed either token.
 mcp() {
-  local step="$1"
+  local step="$1" token="$KX_TOKEN"
   shift
+  [ "${AS:-}" = create ] && token="$CREATE_TOKEN"
   printf '%s\n' "$INIT" "$INITIALIZED" "$@" >"$LOGS/$step.in"
   (cd "$WORK" && exec env -u GITHUB_ACTIONS -u GITLAB_CI -u BITBUCKET_BUILD_NUMBER CI=true \
-    KX_CONFIG_DIR="$WORK/config" timeout 5m "$KX" mcp) <"$LOGS/$step.in" >"$LOGS/$step.out" 2>"$LOGS/$step.err"
+    KX_TOKEN="$token" KX_CONFIG_DIR="$WORK/config" timeout 5m "$KX" mcp) <"$LOGS/$step.in" >"$LOGS/$step.out" 2>"$LOGS/$step.err"
   RC=$?
   OUT="$(cat "$LOGS/$step.out")"
   ERR="$(cat "$LOGS/$step.err")"
-  if contains "$OUT$ERR" "$KX_TOKEN"; then LEAKED="${LEAKED:+$LEAKED, }$step"; fi
+  if contains "$OUT$ERR" "$KX_TOKEN" || contains "$OUT$ERR" "$CREATE_TOKEN"; then LEAKED="${LEAKED:+$LEAKED, }$step"; fi
   [ "${QUIET:-}" = yes ] || show "$step"
 }
 
@@ -258,6 +278,13 @@ setup() {
   POLL_TRIES="${KX_E2E_POLL_TRIES:-18}"
   POLL_SECONDS="${KX_E2E_POLL_SECONDS:-5}"
   ORG="${KX_ORG:-}"
+  NEW_APP="${KX_E2E_CREATE_APP:-}"
+  CREATE_TOKEN="${KX_E2E_CREATE_TOKEN:-$KX_TOKEN}"
+  if [ -n "$NEW_APP" ] && [ "$NEW_APP" = "$APP" ]; then
+    die "KX_E2E_CREATE_APP must name a new app, not $APP."
+  fi
+  NEEDED=1
+  [ -n "$NEW_APP" ] && NEEDED=2
   KX_VERSION=unknown
   APP_ID=""
   APP_URL=""
@@ -310,7 +337,7 @@ check_tools() {
     fail tools-list "readOnlyHint is wrong for: $writable (the read tools are $READ_TOOLS)"
     return
   fi
-  pass tools-list "tools/list has the eight tools, none that deletes; readOnlyHint only on $READ_TOOLS"
+  pass tools-list "tools/list has the nine tools, none that deletes; readOnlyHint only on $READ_TOOLS"
 }
 
 check_list_apps() {
@@ -375,8 +402,8 @@ check_reads() {
     if [ "$limit" -gt 0 ] 2>/dev/null; then
       LIMIT="$limit"
       LEFT=$((limit - used))
-      if [ "$LEFT" -lt 1 ]; then
-        fail_needed usage "no deploys are left today in ${ORG:-the organization} ($used of $limit started); this run needs 1"
+      if [ "$LEFT" -lt "$NEEDED" ]; then
+        fail_needed usage "$LEFT deploys are left today in ${ORG:-the organization} ($used of $limit started); this run needs $NEEDED"
       else
         pass usage "usage shows plan $(r .plan), $LEFT of $limit deploys left today"
       fi
@@ -405,41 +432,48 @@ check_deploy() {
   pass deploy "deploy of $BASE_IMAGE started v$(r .version) ($DEPLOYMENT), status $(r .status)"
 }
 
-# check_live: app_status until the deployment is ready or failed, or
-# KX_E2E_TIMEOUT has passed; then the app's URL serves the image's page.
-check_live() {
-  can_run deploy-live || return
-  local start now status="not seen" n=0 dep
+# wait_live STEP APP_ID DEPLOYMENT: app_status until DEPLOYMENT is ready
+# or failed, or KX_E2E_TIMEOUT has passed. Prints STEP's result; fails
+# (returns 1) unless it went live.
+wait_live() {
+  local step="$1" app_id="$2" deployment="$3" start now status="not seen" n=0 dep
   start="$(date +%s)"
   while :; do
     n=$((n + 1))
-    QUIET=yes tool "status-$n" app_status '{"app_id":"'"$APP_ID"'"}'
+    QUIET=yes tool "$step-$n" app_status '{"app_id":"'"$app_id"'"}'
     if [ "$IS_ERROR" = false ]; then
-      dep="$(jq -c --arg id "$DEPLOYMENT" '(.deployments // [])[] | select(.id == $id)' <<<"$RESULT" 2>/dev/null)"
+      dep="$(jq -c --arg id "$deployment" '(.deployments // [])[] | select(.id == $id)' <<<"$RESULT" 2>/dev/null)"
       [ -n "$dep" ] && status="$(jq -r .status <<<"$dep")"
       case "$status" in
         ready)
-          show "status-$n"
-          pass deploy-live "app_status shows $DEPLOYMENT ready after $(($(date +%s) - start)) s ($n look(s))"
-          break
+          show "$step-$n"
+          pass "$step" "app_status shows $deployment ready after $(($(date +%s) - start)) s ($n look(s))"
+          return 0
           ;;
         failed)
-          show "status-$n"
-          fail_needed deploy-live "app_status shows $DEPLOYMENT failed: $(jq -r '[.error_code, .error_message_customer] | map(select(. != null and . != "")) | join(": ")' <<<"$dep")"
-          return
+          show "$step-$n"
+          fail_needed "$step" "app_status shows $deployment failed: $(jq -r '[.error_code, .error_message_customer] | map(select(. != null and . != "")) | join(": ")' <<<"$dep")"
+          return 1
           ;;
       esac
     fi
     now="$(date +%s)"
     if [ $((now - start)) -ge "$TIMEOUT_SECONDS" ]; then
-      show "status-$n"
+      show "$step-$n"
       local last=answered
       [ "$IS_ERROR" = false ] || last="$(why)"
-      fail_needed deploy-live "$DEPLOYMENT was still $status after $TIMEOUT (last app_status: $last)"
-      return
+      fail_needed "$step" "$deployment was still $status after $TIMEOUT (last app_status: $last)"
+      return 1
     fi
     sleep "$POLL_SECONDS"
   done
+}
+
+# check_live: the deployment goes live, then the app's URL serves the
+# image's page.
+check_live() {
+  can_run deploy-live || return
+  wait_live deploy-live "$APP_ID" "$DEPLOYMENT" || return
 
   if [ -z "$APP_URL" ]; then
     fail deploy-url "get_app gave no URL for $APP"
@@ -450,11 +484,39 @@ check_live() {
   fi
 }
 
+# check_create: only with KX_E2E_CREATE_APP. create_app makes that app
+# from the base image and starts its first deploy, which goes live. The app
+# stays: a person deletes it.
+check_create() {
+  can_run create-app || return
+  if [ -z "$NEW_APP" ]; then
+    skip create-app "not run: create_app makes a new app that only a person can delete. Set KX_E2E_CREATE_APP to a new app's name (and KX_E2E_CREATE_TOKEN to a token for all apps with Deploy) to run it"
+    return
+  fi
+  DEPLOYS=$((DEPLOYS + 1))
+  ID=1
+  AS=create mcp create-app "$(call "$ID" create_app '{"name":"'"$NEW_APP"'","image_url":"'"$BASE_IMAGE"'"}')"
+  result "$ID"
+  local new_id deployment
+  new_id="$(r '.app.id // .app_id // empty')"
+  deployment="$(r '.deployment.id // empty')"
+  if [ "$IS_ERROR" != false ] || [ "$(r .app.name)" != "$NEW_APP" ] || [ -z "$new_id" ] || [ -z "$deployment" ]; then
+    fail_needed create-app "create_app $NEW_APP failed: $(why)"
+    if [ "$(r '.app_created // false')" = true ]; then
+      warn create-app "$NEW_APP was created (app id $(r .app_id)) though its first deploy didn't start; a person must delete it in the dashboard"
+    fi
+    return
+  fi
+  pass create-app "create_app made $NEW_APP ($new_id) and started its first deploy ($deployment), status $(r .deployment.status)"
+  warn create-app "$NEW_APP ($new_id) is left in ${ORG:-the organization}: kx mcp can't delete apps, so a person must delete it in the dashboard"
+  AS=create wait_live create-app-live "$new_id" "$deployment" || return
+}
+
 check_secrets() {
   if [ -n "$LEAKED" ]; then
-    fail secrets "kx mcp printed the token in: $LEAKED"
+    fail secrets "kx mcp printed a token in: $LEAKED"
   else
-    pass secrets "no kx mcp session printed the token, on standard output or standard error"
+    pass secrets "no kx mcp session printed a token, on standard output or standard error"
   fi
 }
 
@@ -481,6 +543,7 @@ run() {
     check_reads
     check_deploy
     check_live
+    check_create
     check_secrets
   fi
   finish "$APP"
