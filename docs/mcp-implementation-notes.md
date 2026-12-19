@@ -313,6 +313,15 @@ a refused deploy, a failed deployment, one that never goes live, a stale page), 
 missing settings. No workflow runs either script; `ci.yml` only shellchecks them, with every
 script in `scripts/`.
 
+Dry run with the real binary: `scripts/e2e_mcp_test.sh run` with kx built from this branch
+(1.4.0-local), `KX_API_URL` pointed at a local fake Kubernetix on 127.0.0.1 (an app-scoped
+token, `GET /apps` refused as for the e2e token, a deployment that goes ready on the third
+look, the app's page at `/site`), and a throwaway well-formed token, deleted afterwards:
+13 passed, 0 failed, exit 0. The fake saw one `POST .../deployments` and no `rollback` or
+`env` request; neither the run's output nor any session log held the token, the variable's
+value or the deployment's internal `error_message`. That checks the script against the real
+`kx mcp` output shapes, not only the fake kx's.
+
 ## Overlap with kx import (1.3.0)
 
 Both branches add to these files; every change here is additive, and `claude/kx-import` was
