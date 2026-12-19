@@ -1,0 +1,251 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List apps"
+      },
+      "description": "List the apps in the organization kx is logged in to, with each app's id, name, status, URL, image and replicas. Use the id field as app_id in the other tools. A token for one app lists only that app.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_apps"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get an app"
+      },
+      "description": "Show one app: its status, URL, image, port, replicas, autoscaling, regions and the names of its environment variables (values are always hidden).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "description": "The app's id (the id field from list_apps), not its name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_app"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "App status"
+      },
+      "description": "Show what's live for an app: the app, its 5 most recent deployments (newest first; status ready means it went live, failed carries error_code and error_message_customer) and its running replicas. If the deployments or replicas can't be read, the result still has the app, and warnings says what's missing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "description": "The app's id (the id field from list_apps), not its name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "type": "object"
+      },
+      "name": "app_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Deploy an image"
+      },
+      "description": "Deploy a container image to an app as a new version. Kubernetix starts the deployment and this returns it right away (status pending): call app_status to see whether it went live. The image must be one Kubernetix can pull, such as registry.kubernetix.ai/<org>/<app>:<tag> or a public image. Needs a token with the deploy permission.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "description": "The app's id (the id field from list_apps), not its name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "image_url": {
+            "description": "The image to deploy, e.g. registry.kubernetix.ai/acme-corp/shop-api:1.4.2 or an image@sha256 digest.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "image_url"
+        ],
+        "type": "object"
+      },
+      "name": "deploy"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get logs"
+      },
+      "description": "Show the most recent lines an app printed (its runtime logs), oldest first. Each line has its time (RFC 3339, UTC) and, when known, the replica (pod) that printed it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "description": "The app's id (the id field from list_apps), not its name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "description": "How many of the most recent lines to return, 1 to 500 (more is capped at 500).",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "since": {
+            "default": "1h",
+            "description": "How far back to look, like 30m, 2h or 2d (at most 30d).",
+            "maxLength": 16,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_logs"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Roll back"
+      },
+      "description": "Put an earlier version of an app back, as a new version that replaces what's live. Without to_deployment_id, it goes back to the newest earlier version that went live with a different image (as kx rollback does). Returns the new deployment right away: call app_status to see it go live. Refused while a deploy is still in progress. Needs a token with the deploy permission.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "description": "The app's id (the id field from list_apps), not its name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "to_deployment_id": {
+            "description": "The id of the deployment to go back to (from app_status); it must have gone live (status ready).",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "type": "object"
+      },
+      "name": "rollback"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Set environment variables"
+      },
+      "description": "Set and remove an app's environment variables, keeping the others, then deploy the app so the change goes live (unless no_deploy). Values are never shown back. Saving needs the configure permission; the deploy needs the deploy permission. If the change is saved but the deploy fails, the result is an error with saved: true: the change goes live with the next deploy.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "description": "The app's id (the id field from list_apps), not its name.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "no_deploy": {
+            "default": false,
+            "description": "Only save the change; it goes live with the app's next deploy.",
+            "type": "boolean"
+          },
+          "set": {
+            "additionalProperties": {
+              "maxLength": 32768,
+              "type": "string"
+            },
+            "description": "Variables to add or change: an object of NAME to value. Names use letters, digits and _.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+            },
+            "type": "object"
+          },
+          "unset": {
+            "description": "Names of variables to remove.",
+            "items": {
+              "pattern": "^[-._A-Za-z][-._A-Za-z0-9]{0,255}$",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "type": "object"
+      },
+      "name": "set_env"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Plan usage"
+      },
+      "description": "Show the organization's plan and its usage against the plan's limits, such as deployments today (a limit of 0 means unlimited or unknown).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "usage"
+    }
+  ]
+}

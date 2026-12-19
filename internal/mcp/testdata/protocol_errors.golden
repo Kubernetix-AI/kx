@@ -1,0 +1,38 @@
+--> {"jsonrpc":"2.0","id":1,"method":"tools/list"}
+<-- {"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"Server not initialized: send initialize first."}}
+--> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_apps","arguments":{}}}
+<-- {"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Server not initialized: send initialize first."}}
+--> {"jsonrpc":"2.0","id":3,"method":"ping"}
+<-- {"jsonrpc":"2.0","id":3,"result":{}}
+--> {"jsonrpc":"2.0","id":4,"method":"initialize","params":{}}
+<-- {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Invalid params: initialize needs protocolVersion, a string."}}
+--> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"golden-client","version":"1.0"}}}
+<-- {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{}},"protocolVersion":"2025-06-18","serverInfo":{"name":"kubernetix","version":"1.4.0-test"}}}
+--> {"jsonrpc":"2.0","method":"notifications/initialized"}
+--> {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9,"reason":"user"}}
+--> {"jsonrpc":"2.0","method":"notifications/something_new"}
+--> {"jsonrpc":"2.0","id":77,"result":{}}
+--> {"jsonrpc":"2.0","id":5,"method":"resources/list"}
+<-- {"jsonrpc":"2.0","id":5,"error":{"code":-32601,"message":"Method not found: kx mcp has initialize, ping, tools/list and tools/call."}}
+--> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_app","arguments":
+<-- {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error: the message isn't valid JSON."}}
+--> [{"jsonrpc":"2.0","id":7,"method":"ping"}]
+<-- {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request: kx mcp doesn't take JSON-RPC batches; send one message per line."}}
+--> {"jsonrpc":"2.0","id":null,"method":"ping"}
+<-- {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request: id must be a string or a number."}}
+--> {"jsonrpc":"1.0","id":8,"method":"ping"}
+<-- {"jsonrpc":"2.0","id":8,"error":{"code":-32600,"message":"Invalid request: jsonrpc must be \"2.0\"."}}
+--> {"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+<-- {"jsonrpc":"2.0","id":9,"error":{"code":-32600,"message":"Invalid request: kx mcp is already initialized."}}
+--> {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"delete_app","arguments":{}}}
+<-- {"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"Invalid params: kx mcp has no tool called delete_app; see tools/list."}}
+--> {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_app","arguments":{}}}
+<-- {"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"Invalid params: get_app needs app_id (a string)."}}
+--> {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_app","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","verbose":true}}}
+<-- {"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"Invalid params: get_app was given an argument it doesn't take; it takes app_id."}}
+--> {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_logs","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","limit":"ten"}}}
+<-- {"jsonrpc":"2.0","id":13,"error":{"code":-32602,"message":"Invalid params: get_logs limit must be a whole number."}}
+--> {"jsonrpc":"2.0","id":14,"method":"tools/call","params":"list_apps"}
+<-- {"jsonrpc":"2.0","id":14,"error":{"code":-32602,"message":"Invalid params: tools/call needs name, a string, and arguments, an object."}}
+--> {"jsonrpc":"2.0","id":15,"method":"ping"}
+<-- {"jsonrpc":"2.0","id":15,"result":{}}
