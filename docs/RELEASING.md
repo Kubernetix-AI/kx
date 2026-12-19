@@ -92,6 +92,34 @@ before tagging `v1.2.0` (a release candidate can go out before):
      dashboard): `kx env set` names it, saves nothing, and `kx env unset NAME` clears the way;
    - a token without Configure: kx stops before changing anything, with the fix for a login.
 
+## Before releasing 1.3
+
+kx 1.3 adds `kx import`, which needs Kubernetix's importer in production. Check each before
+tagging `v1.3.0` (a release candidate can go out before):
+
+1. **The importer and the hand-off are live** in production: `GET /api/v1/apps/import/config`,
+   `POST /api/v1/apps/import/preview` and import-aware `POST /api/v1/orgs/{org}/secrets` and
+   `POST /api/v1/apps` (Kubernetix PR 2); the preview's `handoff` field, `handoff_minutes` in
+   `config` and the dashboard's `/apps/new?source=yaml&handoff=` landing (Kubernetix PR 7). Until
+   `config` answers `handoff_minutes`, `kx import --open` stops before uploading anything (exit 4).
+2. **The switch is on for customers** (`YAML_IMPORT=on`), with the privacy policy that covers
+   the kept copy (Privacy v5) live first. kx prints the notice on every run; the number of days
+   comes from `config`.
+3. **Token secrets** (`YAML_IMPORT_TOKEN_SECRETS=on`). kx needs no change either way: the
+   preview's rows say what the token may do.
+4. **A real run** on a test organization:
+   - `kx import FILE --dry-run` and `--json`, then `--yes`: the file's secrets are saved, the app
+     is created and deployed, with an Admin's organization token;
+   - the same with a Developer's token: the file's secrets need an admin (`Only an admin can
+     save secrets.`), and `--leave-empty` deploys without them;
+   - `kx import FILE --open` on a terminal lands on the dashboard's Review step with the app;
+   - in CI: a missing input exits 2, `--yes` with a deploy token for one app exits 3, and no
+     value from the file is printed.
+5. **The e2e gate** passes with kx import's checks: `e2e-gi42` must be on `YAML_IMPORT_ORGS`
+   (or the switch on for everyone), or `import-dry-run` fails with exit 4.
+
+Then the normal checklist below.
+
 ## Release reminder and Dependabot
 
 Every Monday the [Release reminder](../.github/workflows/release-reminder.yml) workflow opens an

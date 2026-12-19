@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 1.3.0
+
+### Import a Kubernetes file
+
+- `kx import FILE` creates an app from a Kubernetes file (a Deployment, Pod, ReplicaSet or Argo
+  Rollout with its Service, ConfigMaps and Secrets; YAML or JSON; `-` reads standard input).
+  Kubernetix reads the file and kx shows a line for each part of it: imported, changed to fit
+  the plan, needs input, not used, not supported, or not imported. On a terminal kx asks for
+  what's missing and then asks before creating anything; it saves the file's secrets, creates
+  the app and deploys it, waiting as `kx deploy` does. `--dry-run` only shows it; `--json`
+  gives `import_id`, `file`, `apps`, `rows`, `inputs_needed`, `offer`, `created` and `dry_run`.
+- `--app NAME` picks one app when the file has several (on a terminal kx asks). `--set KEY=VALUE`
+  changes or fills in `name`, `image`, `port`, `size`, `replicas`, `command`, `args` or
+  `env.NAME`; `--secret NAME` saves a secret with the value of `$NAME`; `--leave-empty NAME`
+  creates the app without it. `--yes` creates and deploys without asking (needed in CI and with
+  `-`); `--open` finishes in the dashboard, once Kubernetix offers it.
+- kx never prints a secret's value or puts it in `--json`, a file or any request but the one
+  that saves the secret; it saves a secret from the file only when its keyed check matches
+  Kubernetix's reading. In GitHub Actions it masks each value first.
+- Every run says, before uploading, that Kubernetix keeps a copy of the file with secret and
+  environment variable values removed, and for how long.
+- New exit-2 codes `import_unreadable`, `import_nothing_to_import`, `import_choose_app` and
+  `import_input_needed`; exit 4 `import_not_available` when Kubernetix doesn't import files for
+  the organization, or needs a newer kx. A token for one app can show a file but not create an
+  app (exit 3 with `--yes`).
+- kx now depends on `gopkg.in/yaml.v3`, to read the file's secrets.
+
 ## 1.2.0
 
 ### Fewer steps to a first deploy
