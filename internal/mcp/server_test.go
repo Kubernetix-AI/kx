@@ -77,6 +77,8 @@ func TestServer_GoldenExchanges(t *testing.T) {
 			initWith("2024-11-05"), initialized,
 			`{"jsonrpc":"2.0","id":"two","method":"ping","params":{}}`,
 			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_app","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c"}}}`,
+			// Bad arguments are an isError result in the oldest version too.
+			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_app","arguments":{}}}`,
 		}},
 		{"negotiate_unknown", []string{
 			initWith("2099-01-01"), initialized,
@@ -103,6 +105,7 @@ func TestServer_GoldenExchanges(t *testing.T) {
 			`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_app","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","verbose":true}}}`,
 			`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_logs","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","limit":"ten"}}}`,
 			`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":"list_apps"}`,
+			`{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_app","arguments":["6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c"]}}`,
 			`{"jsonrpc":"2.0","id":15,"method":"ping"}`,
 		}},
 		{"server_discover_fallback", []string{
@@ -115,6 +118,30 @@ func TestServer_GoldenExchanges(t *testing.T) {
 			h := newHarness(t)
 			golden(t, tc.name, h.transcript(tc.lines...))
 		})
+	}
+}
+
+// Whatever version is negotiated, arguments that don't fit a tool are an
+// isError result (2025-11-25's rule; isError exists since 2024-11-05), and
+// an unknown tool is JSON-RPC invalid params.
+func TestServer_InvalidArgumentsAreToolErrorsInEveryVersion(t *testing.T) {
+	for _, v := range supportedVersions {
+		h := newHarness(t)
+		out := h.serve(initWith(v), initialized,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_logs","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","limit":"ten"}}}`,
+			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_app","arguments":{}}}`)
+		if len(out) != 3 {
+			t.Fatalf("%s: %d lines: %q", v, len(out), out)
+		}
+		if c := decodeCall(t, out[1]); c.rpcErr != nil || !c.isError || c.content["error"] != "invalid_arguments" {
+			t.Errorf("%s: bad arguments: %s", v, c.raw)
+		}
+		if c := decodeCall(t, out[2]); c.rpcErr == nil || c.rpcErr.Code != codeInvalidParams {
+			t.Errorf("%s: unknown tool: %s", v, c.raw)
+		}
+		if len(h.api.got()) != 0 {
+			t.Errorf("%s: sent %q", v, h.api.got())
+		}
 	}
 }
 

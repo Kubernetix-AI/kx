@@ -27,12 +27,14 @@
 --> {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"delete_app","arguments":{}}}
 <-- {"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"Invalid params: kx mcp has no tool called delete_app; see tools/list."}}
 --> {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_app","arguments":{}}}
-<-- {"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"Invalid params: get_app needs app_id (a string)."}}
+<-- {"jsonrpc":"2.0","id":11,"result":{"content":[{"mimeType":"application/json","text":"{\"error\":\"invalid_arguments\",\"fix\":\"Call get_app again with arguments that match its inputSchema in tools/list.\",\"message\":\"get_app needs app_id (a string).\"}","type":"text"}],"isError":true}}
 --> {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_app","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","verbose":true}}}
-<-- {"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"Invalid params: get_app was given an argument it doesn't take; it takes app_id."}}
+<-- {"jsonrpc":"2.0","id":12,"result":{"content":[{"mimeType":"application/json","text":"{\"error\":\"invalid_arguments\",\"fix\":\"Call get_app again with arguments that match its inputSchema in tools/list.\",\"message\":\"get_app was given an argument it doesn't take; it takes app_id.\"}","type":"text"}],"isError":true}}
 --> {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_logs","arguments":{"app_id":"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c","limit":"ten"}}}
-<-- {"jsonrpc":"2.0","id":13,"error":{"code":-32602,"message":"Invalid params: get_logs limit must be a whole number."}}
+<-- {"jsonrpc":"2.0","id":13,"result":{"content":[{"mimeType":"application/json","text":"{\"error\":\"invalid_arguments\",\"fix\":\"Call get_logs again with arguments that match its inputSchema in tools/list.\",\"message\":\"get_logs limit must be a whole number.\"}","type":"text"}],"isError":true}}
 --> {"jsonrpc":"2.0","id":14,"method":"tools/call","params":"list_apps"}
 <-- {"jsonrpc":"2.0","id":14,"error":{"code":-32602,"message":"Invalid params: tools/call needs name, a string, and arguments, an object."}}
+--> {"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_app","arguments":["6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c"]}}
+<-- {"jsonrpc":"2.0","id":16,"error":{"code":-32602,"message":"Invalid params: tools/call needs name, a string, and arguments, an object."}}
 --> {"jsonrpc":"2.0","id":15,"method":"ping"}
 <-- {"jsonrpc":"2.0","id":15,"result":{}}

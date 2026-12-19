@@ -15,7 +15,7 @@ const (
 	codeParseError     = -32700 // the line isn't JSON
 	codeInvalidRequest = -32600 // JSON, but not a JSON-RPC request kx mcp takes
 	codeMethodNotFound = -32601 // a method kx mcp doesn't have (server/discover too)
-	codeInvalidParams  = -32602 // params that don't match the method's or tool's schema
+	codeInvalidParams  = -32602 // params that don't fit the method (for tools/call: CallToolRequest), or an unknown tool
 	// codeNotInitialized answers tools/list and tools/call before
 	// initialize. JSON-RPC leaves -32000 to -32099 to servers; -32002 is
 	// the code the Language Server Protocol uses for the same case.

@@ -107,9 +107,10 @@ func TestTools_HappyPaths(t *testing.T) {
 	}
 }
 
-// Missing and unknown arguments are JSON-RPC invalid params, before any
-// request is sent.
-func TestTools_InvalidParams(t *testing.T) {
+// Arguments that don't fit the tool are tool execution errors (isError:
+// true, error invalid_arguments) the agent can correct, not JSON-RPC invalid
+// params (MCP 2025-11-25, SEP-1303), and no request is sent.
+func TestTools_InvalidArguments(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
 		args any
@@ -142,15 +143,60 @@ func TestTools_InvalidParams(t *testing.T) {
 		{"set_env", map[string]any{"app_id": shop, "set": map[string]string{"A": "1"}, "unset": []string{"A"}}, "set_env was given A in both set and unset; give each variable once."},
 		{"set_env", map[string]any{"app_id": shop, "set": map[string]string{"A": "1"}, "no_deploy": "yes"}, "set_env no_deploy must be true or false."},
 		{"rollback", map[string]any{"app_id": shop, "to_deployment_id": "v13 please"}, "rollback to_deployment_id isn't in the right form (an id from list_apps or app_status: letters, digits, - and _)."},
-		{"get_app", []string{shop}, "get_app needs its arguments as a JSON object."},
 	} {
 		h := newHarness(t)
 		c := h.call(tc.tool, tc.args)
-		if c.rpcErr == nil || c.rpcErr.Code != codeInvalidParams || c.rpcErr.Message != "Invalid params: "+tc.want {
-			t.Errorf("%s %v:\n got %s\nwant -32602 %q", tc.tool, tc.args, c.raw, tc.want)
+		want := map[string]any{
+			"error":   "invalid_arguments",
+			"message": tc.want,
+			"fix":     "Call " + tc.tool + " again with arguments that match its inputSchema in tools/list.",
+		}
+		if c.rpcErr != nil || !c.isError || !reflect.DeepEqual(c.content, want) {
+			t.Errorf("%s %v:\n got %s\nwant isError %v", tc.tool, tc.args, c.raw, want)
 		}
 		if got := h.api.got(); len(got) != 0 {
 			t.Errorf("%s %v sent %q", tc.tool, tc.args, got)
+		}
+	}
+}
+
+// A tools/call that doesn't fit CallToolRequest, or names a tool kx mcp
+// doesn't have, is still JSON-RPC invalid params: the tools page's
+// "Protocol Errors".
+func TestTools_MalformedCallsAreProtocolErrors(t *testing.T) {
+	const malformed = "Invalid params: tools/call needs name, a string, and arguments, an object."
+	for _, tc := range []struct{ name, params, want string }{
+		{"arguments an array", `{"name":"get_app","arguments":["` + shop + `"]}`, malformed},
+		{"arguments a string", `{"name":"get_app","arguments":"` + shop + `"}`, malformed},
+		{"no name", `{"arguments":{}}`, malformed},
+		{"name a number", `{"name":7,"arguments":{}}`, malformed},
+		{"params a string", `"list_apps"`, malformed},
+		{"unknown tool", `{"name":"delete_app","arguments":{}}`, "Invalid params: kx mcp has no tool called delete_app; see tools/list."},
+		{"unknown tool with an odd name", `{"name":"sk_live_canary_0123456789 please","arguments":{}}`, "Invalid params: kx mcp has no tool by that name; see tools/list."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			out := h.serve(initLine, `{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+tc.params+`}`)
+			c := decodeCall(t, out[len(out)-1])
+			if c.rpcErr == nil || c.rpcErr.Code != codeInvalidParams || c.rpcErr.Message != tc.want {
+				t.Errorf("got %s\nwant -32602 %q", c.raw, tc.want)
+			}
+			if got := h.api.got(); len(got) != 0 {
+				t.Errorf("sent %q", got)
+			}
+		})
+	}
+}
+
+// Arguments null or left out are no arguments: for list_apps, a call.
+func TestTools_NullArgumentsAreNone(t *testing.T) {
+	for _, params := range []string{`{"name":"list_apps"}`, `{"name":"list_apps","arguments":null}`} {
+		h := newHarness(t)
+		out := h.serve(initLine, `{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`)
+		if c := decodeCall(t, out[len(out)-1]); c.rpcErr != nil || c.isError {
+			t.Errorf("%s: %s", params, c.raw)
 		}
 	}
 }

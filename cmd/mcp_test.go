@@ -114,8 +114,8 @@ func TestMCP_IgnoresTheLinkedApp(t *testing.T) {
 	if !res[3].isError || res[3].content["error"] != "app_not_found" || strings.Contains(h.out.String(), "called shop-api") {
 		t.Fatalf("get_app unknown = %v", res[3])
 	}
-	if !strings.Contains(h.out.String(), `"id":4,"error":{"code":-32602`) {
-		t.Fatalf("get_app without app_id should be invalid params:\n%s", h.out.String())
+	if !res[4].isError || res[4].content["error"] != "invalid_arguments" || res[4].content["message"] != "get_app needs app_id (a string)." {
+		t.Fatalf("get_app without app_id should be invalid_arguments, not the linked app: %v", res[4])
 	}
 }
 

@@ -132,12 +132,12 @@ func (a args) strList(name string) []string {
 	return l
 }
 
-// parse checks a tool call's arguments against the schema. Errors are
-// JSON-RPC invalid params (-32602) and name the argument, never its value.
+// parse checks a tool call's arguments against the schema. An error is an
+// invalidArguments tool error that names the argument, never its value.
 // A null argument counts as not given.
-func (sc schema) parse(tool string, raw json.RawMessage) (args, *rpcError) {
-	bad := func(format string, a ...any) (args, *rpcError) {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "Invalid params: " + tool + " " + fmt.Sprintf(format, a...)}
+func (sc schema) parse(tool string, raw json.RawMessage) (args, error) {
+	bad := func(format string, a ...any) (args, error) {
+		return nil, invalidArguments(tool, format, a...)
 	}
 	fields := map[string]json.RawMessage{}
 	if raw = bytes.TrimSpace(raw); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
@@ -183,6 +183,19 @@ func (sc schema) parse(tool string, raw json.RawMessage) (args, *rpcError) {
 		out[p.name] = val
 	}
 	return out, nil
+}
+
+// invalidArguments is the error for arguments that don't fit a tool: a
+// tool execution error (isError: true), not JSON-RPC invalid params, so the
+// agent reads it and can call again with better arguments. MCP 2025-11-25
+// made this the rule (SEP-1303, "Error Handling" on the tools page); isError
+// exists in every version kx mcp speaks, so every version gets it.
+func invalidArguments(tool, format string, a ...any) *toolError {
+	return &toolError{
+		code:    "invalid_arguments",
+		message: tool + " " + fmt.Sprintf(format, a...),
+		fix:     "Call " + tool + " again with arguments that match its inputSchema in tools/list.",
+	}
 }
 
 func (sc schema) find(name string) *prop {

@@ -56,7 +56,10 @@ type tool struct {
 	destructive bool
 	idempotent  bool
 	openWorld   bool
-	run         func(ctx context.Context, c *call, a args) (any, error)
+	// check, if set, checks the arguments together, after the schema has
+	// checked each one; its error is an invalidArguments error.
+	check func(a args) error
+	run   func(ctx context.Context, c *call, a args) (any, error)
 }
 
 // call is what a handler acts with.
@@ -141,7 +144,8 @@ var tools = []tool{
 			{name: "no_deploy", kind: kindBoolean, def: false,
 				desc: "Only save the change; it goes live with the app's next deploy."}},
 		idempotent: true, openWorld: true,
-		run: setEnv,
+		check: checkSetEnv,
+		run:   setEnv,
 	},
 	{
 		name:        "usage",
@@ -185,14 +189,17 @@ func toolList() []map[string]any {
 // toolNameRe is what a tool name must look like for an error to repeat it.
 var toolNameRe = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
-// callTool runs tools/call. Bad params are a JSON-RPC error; anything that
-// goes wrong while the tool runs is an isError result the agent can read.
+// callTool runs tools/call. Following MCP's tools page ("Error Handling"):
+// a request that doesn't fit CallToolRequest (no name, arguments that
+// aren't an object) and an unknown tool are JSON-RPC errors (-32602);
+// arguments that don't fit the tool, and anything that goes wrong while it
+// runs, are isError results the agent can read and act on.
 func (s *Server) callTool(ctx context.Context, req *request) *response {
 	var p struct {
 		Name      *string         `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if !isObject(req.Params) || json.Unmarshal(req.Params, &p) != nil || p.Name == nil {
+	if !isObject(req.Params) || json.Unmarshal(req.Params, &p) != nil || p.Name == nil || !objectOrNull(p.Arguments) {
 		return errorResponse(req.ID, codeInvalidParams, "Invalid params: tools/call needs name, a string, and arguments, an object.")
 	}
 	t := findTool(*p.Name)
@@ -202,20 +209,26 @@ func (s *Server) callTool(ctx context.Context, req *request) *response {
 		}
 		return errorResponse(req.ID, codeInvalidParams, "Invalid params: kx mcp has no tool by that name; see tools/list.")
 	}
-	a, perr := t.schema.parse(t.name, p.Arguments)
-	if perr != nil {
-		return errorResponse(req.ID, perr.Code, perr.Message)
-	}
-
-	result, err := s.runTool(ctx, t, a)
-	var rpcErr *rpcError
-	if errors.As(err, &rpcErr) {
-		return errorResponse(req.ID, rpcErr.Code, rpcErr.Message)
+	a, err := t.schema.parse(t.name, p.Arguments)
+	if err == nil && t.check != nil {
+		err = t.check(a)
 	}
 	if err != nil {
 		return resultResponse(req.ID, toolResult(errorContent(err), true))
 	}
+
+	result, err := s.runTool(ctx, t, a)
+	if err != nil {
+		return resultResponse(req.ID, toolResult(errorContent(err), true))
+	}
 	return resultResponse(req.ID, toolResult(result, false))
+}
+
+// objectOrNull reports whether a tools/call's arguments are a JSON object,
+// null or left out: what CallToolRequest allows.
+func objectOrNull(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) == 0 || bytes.Equal(raw, []byte("null")) || isObject(raw)
 }
 
 func (s *Server) runTool(ctx context.Context, t *tool, a args) (any, error) {
@@ -690,14 +703,6 @@ type envOut struct {
 func setEnv(ctx context.Context, c *call, a args) (any, error) {
 	id := a.str("app_id")
 	set, unset := a.strMap("set"), dedupe(a.strList("unset"))
-	if len(set) == 0 && len(unset) == 0 {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "Invalid params: set_env needs set or unset (or both) with at least one variable."}
-	}
-	for _, k := range unset {
-		if _, both := set[k]; both {
-			return nil, &rpcError{Code: codeInvalidParams, Message: "Invalid params: set_env was given " + k + " in both set and unset; give each variable once."}
-		}
-	}
 	names := sortedKeys(set)
 	app, err := c.client.PatchAppEnv(ctx, id, set, unset)
 	if err != nil {
@@ -752,6 +757,22 @@ func dedupe(l []string) []string {
 // error's text. Shorter values (on, 1, debug) are rarely secrets, and
 // removing them would garble the message.
 const minRedactedValue = 8
+
+// checkSetEnv: set_env changes at least one variable, and each once. The
+// name it repeats has passed the schema's name rule, which refuses a
+// NAME=value pasted as a name.
+func checkSetEnv(a args) error {
+	set, unset := a.strMap("set"), dedupe(a.strList("unset"))
+	if len(set) == 0 && len(unset) == 0 {
+		return invalidArguments("set_env", "needs set or unset (or both) with at least one variable.")
+	}
+	for _, k := range unset {
+		if _, both := set[k]; both {
+			return invalidArguments("set_env", "was given %s in both set and unset; give each variable once.", k)
+		}
+	}
+	return nil
+}
 
 // redactValues keeps the values set_env sent out of an API error's text,
 // in case Kubernetix ever repeats one.

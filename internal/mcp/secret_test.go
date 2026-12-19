@@ -50,6 +50,8 @@ func TestSecretCanary(t *testing.T) {
 		`{"name":"rollback","arguments":{"app_id":"` + shop + `"}}`,
 		`{"name":"set_env","arguments":{"app_id":"` + shop + `","set":{"sk_live_canary_value_0123456789=oops":"x"}}}`,
 		`{"name":"get_app","arguments":{"app_id":"` + shop + `","` + newSecret + `":1}}`,
+		`{"name":"` + newSecret + `","arguments":{}}`,
+		`{"name":"set_env","arguments":["` + newSecret + `"]}`,
 	}
 	lines := []string{initLine, initialized}
 	for i, c := range calls {
@@ -113,10 +115,11 @@ func TestSecretCanary(t *testing.T) {
 			check("content text", c.Text)
 		}
 	}
-	// 10 results, 2 of them isError (the refused value, the refused deploy
-	// after a save), and 2 invalid-params errors (a NAME=VALUE name, an
-	// argument named like the secret).
-	if results != 10 || errorsSeen != 2 || rpcErrors != 2 {
+	// 12 results, 4 of them isError (the refused value, the refused deploy
+	// after a save, and two invalid_arguments: a NAME=VALUE name, an
+	// argument named like the secret), and 2 JSON-RPC invalid params (a tool
+	// named like the secret, arguments that are an array holding it).
+	if results != 12 || errorsSeen != 4 || rpcErrors != 2 {
 		t.Fatalf("results %d, isError results %d, JSON-RPC errors %d: the canary didn't cover what it should", results, errorsSeen, rpcErrors)
 	}
 	if !strings.Contains(stdout, "kx_01234567…") {
