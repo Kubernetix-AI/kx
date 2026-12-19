@@ -16,6 +16,7 @@ the tests, the check with a real MCP client, and what this branch shares with `k
 | `cmd/mcp.go` | `kx mcp`: resolves the login for each tool call and serves on standard input and output. |
 | `cmd/root.go`, `cmd/testdata/help.golden`, `cmd/commands_test.go` | `mcp` in `--help`, under "More commands:", after `scale`. |
 | `README.md`, `CHANGELOG.md` (1.4.0), `CONTRIBUTING.md` (layout row), `Makefile` (two fuzz targets) | Docs. |
+| `scripts/e2e_mcp_test.sh`, `scripts/e2e_mcp_test.test.sh` | The e2e script against the real Kubernetix, and its self-test against a fake kx (see "E2E script"). |
 
 `go.mod` and `go.sum` are unchanged: no new module (`go mod tidy` leaves no diff).
 
@@ -68,7 +69,29 @@ Protocol layer
    per tool call: a multi-call tool or a retried request can take longer. A per-call deadline
    could cut a deploy request off mid-flight and leave its outcome unknown.
 
-Arguments (`-32602`)
+Arguments (`invalid_arguments`, after the review)
+
+Arguments that don't fit a tool are a tool execution error, `isError: true` with
+`{"error": "invalid_arguments", "message", "fix"}`, in every negotiated version, and send no
+request. The first version of this branch answered them with JSON-RPC `-32602`, as the design
+did; the review asked for a check of the spec, which confirms the change:
+
+- 2025-11-25 changelog: "Clarify that input validation errors should be returned as Tool
+  Execution Errors rather than Protocol Errors to enable model self-correction (SEP-1303)."
+  (modelcontextprotocol.io/specification/2025-11-25/changelog)
+- 2025-11-25 tools page, "Error Handling": protocol errors are "Unknown tools", "Malformed
+  requests (requests that fail to satisfy CallToolRequest schema)" and "Server errors"; tool
+  execution errors, "Reported in tool results with `isError: true`", include "Input
+  validation errors (e.g., date in wrong format, value out of range)". Its example protocol
+  error is `-32602` "Unknown tool". (modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+So `-32602` remains for an unknown tool and for a `tools/call` that doesn't fit
+CallToolRequest: no `name`, a `name` that isn't a string, params or `arguments` that aren't an
+object (`null` or absent arguments are none). `isError` exists since 2024-11-05, so the older
+versions get the same answers, and the goldens show it on 2024-11-05 and 2025-06-18. The
+messages are the old ones without "Invalid params: ", and still never repeat an argument's
+name or value (6). `set_env`'s two cross-field rules now run as a tool-level check before the
+login is read, like the schema's.
 
 6. **Unknown argument names are never repeated**, and an invalid variable name in `set` or
    `unset` isn't either ("kx doesn't show it: it may be a secret"). The message lists the
@@ -76,13 +99,13 @@ Arguments (`-32602`)
    included; this is kx's rule for the command line (`mayBeSecret`), taken one step further.
 7. **A `null` argument counts as not given.** Agents often send `null` for optional
    arguments; refusing them helps nobody.
-8. **`get_logs` caps `limit` above 500 at 500** (the design's "caps"); below 1 is `-32602`.
+8. **`get_logs` caps `limit` above 500 at 500** (the design's "caps"); below 1 is `invalid_arguments`.
    `since` takes kx logs' rule (`30m`, `2h`, `2d`, at most 30 days).
 9. **`app_id` and `to_deployment_id` must look like ids** (letters, digits, `-`, `_`, at most
    64), so nothing else reaches the request path. `image_url` must have no spaces or control
    characters. `set` names follow `kx env set` (letters, digits, `_`); `unset` names follow
    Kubernetix's wider rule, so a variable set in the dashboard can be removed. A name in both
-   `set` and `unset` is `-32602`; `set_env` with neither is `-32602`.
+   `set` and `unset` is `invalid_arguments`; so is `set_env` with neither.
 
 Tool behaviour
 
@@ -140,11 +163,10 @@ Secrets
 
 Scope
 
-19. **No E2E script against the real API yet** (the design's `scripts/e2e_mcp_test.sh`). This
-    task allowed no production calls, so it could not be run, and wiring an unrun script into
-    the e2e workflow, which is the release gate (and whose `scripts/e2e.sh` kx import rewrote),
-    could block the release. The check with Claude Code below covers the same path against a
-    local fake. Needs an owner decision; see the end.
+19. **The E2E script exists but no workflow runs it, and it has not run against the real
+    API.** `scripts/e2e_mcp_test.sh` is written and tested against a fake kx (see "E2E
+    script"), but this task allowed no production calls. Wiring it into `e2e.yml`, the release
+    gate (whose `scripts/e2e.sh` kx import rewrote), is the owner's decision; see the end.
 20. **`internal/kxerr/kxerr.go` is not changed.** The design lists it as shared with kx import;
     kx mcp's own errors live in `internal/mcp`, so there is no conflict there.
 21. **Files:** four source files (`schema.go` added to the design's three) and five test files
@@ -156,12 +178,15 @@ Run here with `GOFLAGS=-p=2` under `systemd-run --user --scope -p MemoryMax=3G`.
 
 | Package | Top-level tests | Subtests | Result |
 |---|---|---|---|
-| `internal/mcp` (new) | 28 (incl. the seed runs of 2 fuzz tests) | 72 | pass |
+| `internal/mcp` (new) | 31 (incl. the seed runs of 2 fuzz tests) | 79 | pass |
 | `cmd` | 278 (6 new: `TestMCP_*`; `TestHelp_FirstScreen_Golden` updated) | 33 | pass |
 | every other package | 431 | 349 | pass, unchanged |
+| `scripts/e2e_mcp_test.test.sh` (new) | 83 checks | | pass (45 s) |
 
-`go test -race ./...`: every package with tests (16) passes. `FuzzParseMessage` and `FuzzServe` ran 20 s each
-with no finding. `gofmt -l .` is empty, `go vet ./...` and `golangci-lint run ./...` (v2.15.0,
+`go test -race ./...`: every package with tests (16) passes (740 top-level tests, 461
+subtests, after the review's changes). `FuzzParseMessage` and `FuzzServe` ran 20 s each with
+no finding, and `FuzzServe` 20 s again after the review's changes. `shellcheck -x scripts/*.sh`
+(as `ci.yml` runs it) is clean. `gofmt -l .` is empty, `go vet ./...` and `golangci-lint run ./...` (v2.15.0,
 the repo's config) report nothing, `go mod tidy` leaves no diff.
 
 What `internal/mcp` covers:
@@ -171,14 +196,19 @@ What `internal/mcp` covers:
   `negotiate_unknown` (2099-01-01 → 2025-11-25), `protocol_errors` (requests before
   `initialize`, `ping` before it, bad `initialize`, `notifications/initialized`, cancelled and
   unknown notifications with no answer, a client response ignored, unknown method, malformed
-  JSON, batch, null id, wrong `jsonrpc`, second `initialize`, unknown tool, missing and unknown
-  and mistyped arguments), `server_discover_fallback`; and `tools_list.golden` (all eight tools,
-  schemas and annotations).
-- **Every supported version** echoed; 2026-07-28, 2099-01-01 and "" get 2025-11-25.
-- **Tools:** each tool's happy path with the exact requests sent; 28 invalid-params cases, each
-  sending no request; API errors as `isError` results (403 with token prefix and name, 429 with
-  and without `Retry-After`, 401 expired and revoked, 404, 500 after retries, 502 on deploy, a
-  refused image with its field and hint); deploy retried with one idempotency key; `get_logs`
+  JSON, batch, null id, wrong `jsonrpc`, second `initialize`, unknown tool, arguments that are
+  an array, all `-32602` or other JSON-RPC errors; missing, unknown and mistyped arguments as
+  `invalid_arguments` results), `negotiate_older` (also an `invalid_arguments` result on
+  2024-11-05), `server_discover_fallback`; and `tools_list.golden` (all eight tools, schemas
+  and annotations).
+- **Every supported version** echoed; 2026-07-28, 2099-01-01 and "" get 2025-11-25. In each
+  supported version, bad arguments are an `isError` result and an unknown tool is `-32602`.
+- **Tools:** each tool's happy path with the exact requests sent; 27 `invalid_arguments` cases
+  (the old 28 invalid-params cases less the array, which is now a malformed call), each an
+  `isError` result with the exact message and fix, sending no request; 7 malformed calls and
+  unknown tools as `-32602`; absent and `null` arguments as none; API errors as `isError`
+  results (403 with token prefix and name, 429 with and without `Retry-After`, 401 expired and
+  revoked, 404, 500 after retries, 502 on deploy, a refused image with its field and hint); deploy retried with one idempotency key; `get_logs`
   oldest first across two replicas' streams, control characters removed, the 500 cap;
   `app_status` with each later call failing, both failing, and the app failing; `set_env` saved
   but deploy refused, save refused, save unanswered; rollback to a given deployment, to the live
@@ -189,12 +219,17 @@ What `internal/mcp` covers:
   env values back, repeats the token and a value in error messages, and whose app logs the
   token. Neither standard output, nor any JSON-RPC error message, nor any `content[*].text`
   (isError results included) holds the token or a value; the test also checks it covered
-  results, isError results and invalid-params errors. `cmd`'s `TestMCP_NoSecretOnEitherStream`
+  12 results (4 `isError`, 2 of them `invalid_arguments`: a `NAME=value` name and an argument
+  named like the secret) and 2 JSON-RPC errors (a tool named like the secret, and arguments
+  that are an array holding it). `cmd`'s `TestMCP_NoSecretOnEitherStream`
   runs the real `kx mcp` command and checks standard error too (the cmd harness fails any test
   whose stdout or stderr holds a whole token).
 - **Mutation checks** (run by hand, not committed): removing the redactor, the env-value
   hiding, the value redaction in API errors, the single-send rollback, the `error_message`
-  drop, or the forgetting of the folder's app each makes a test fail.
+  drop, or the forgetting of the folder's app each makes a test fail. After the review:
+  dropping the CallToolRequest check on `arguments`, or the tool-level `set_env` check, each
+  makes a test fail; so does removing, in `scripts/e2e_mcp_test.sh`, the hidden-value check,
+  the token check, the read-only check, or the unsetting of `GITHUB_ACTIONS`.
 
 ## Real-client check (Claude Code)
 
@@ -226,6 +261,58 @@ Kubernetix API on 127.0.0.1 and a kx 1.4.0-local binary built from this branch.
   `GET /apps/{id}/deployments?limit=5` and `GET /apps/{id}/replicas`. kx wrote nothing to
   standard error. Claude Code accepted the `mimeType` on text content (it ignores it).
 
+## Allowing the read tools in Claude Code (CODE-1)
+
+The real-client check showed that Claude Code asks before every MCP tool, read-only ones
+included. The README now says how to allow the five read tools by name, and only them, so
+`deploy`, `rollback` and `set_env` still ask. It uses only what Claude Code documents (fetched
+2026-12-19):
+
+- **`permissions.allow` in a settings file.** code.claude.com/docs/en/permissions, section
+  "MCP": "To match one tool, write its full name, `mcp__<server>__<tool>`"; "`mcp__puppeteer`
+  matches any tool provided by the puppeteer server"; "`mcp__puppeteer__*` ... also matches
+  all tools from the puppeteer server". code.claude.com/docs/en/settings: the example
+  `{"permissions": {"allow": [...]}}` in `~/.claude/settings.json`; the scopes table (user
+  `~/.claude/settings.json`; project local `.claude/settings.local.json`, "You, in this one
+  project only"); allow lists from several files are merged.
+- **`/permissions`.** code.claude.com/docs/en/permissions, "Manage permissions": "You can view
+  and manage Claude Code's tool permissions with `/permissions`. The dialog lists all
+  permission rules and the settings.json file each rule comes from."
+- **`--allowedTools` for `claude -p`.** code.claude.com/docs/en/cli-reference:
+  "`--allowedTools`, `--allowed-tools`: Tools that execute without prompting for permission",
+  with the permission rule syntax. The real-client check used exactly this form.
+- **`.mcp.json` has no allowedTools field** in code.claude.com/docs/en/mcp, so the README
+  claims none. The README warns against `mcp__kubernetix` and `mcp__kubernetix__*`, which
+  allow every tool, the three that change an app included, and doesn't suggest the shared
+  `.claude/settings.json`: its allow rules apply to everyone in the project, and only after
+  each person trusts the folder.
+
+## E2E script (TEST-1)
+
+`scripts/e2e_mcp_test.sh run <kx>` takes `scripts/e2e.sh`'s environment (`KX_TOKEN`, never
+printed; `KX_E2E_APP`; `KX_ORG`; `KX_E2E_WORK`; `KX_E2E_TIMEOUT`; `KX_E2E_BASE_IMAGE`) and
+its style (one PASS/FAIL/SKIP line per check, GitHub annotations and step summary, later
+checks skipped once one they need fails, exit 1 on any failure). Each check starts `kx mcp`
+as an agent would, without a terminal and as "any other CI", sends `initialize` (2025-11-25),
+`notifications/initialized` and its requests, and reads the answers with `jq`. Its 13
+checks: version, initialize, tools-list (the eight tools exactly, `readOnlyHint` only on the
+five read tools), list-apps (the e2e token is for one app, so the app-token path), get-app
+(no value shown), app-status (no warnings), get-logs, usage (at least one deploy left),
+invalid-arguments, deploy (one deploy of `KX_E2E_BASE_IMAGE`, the image `e2e.sh` deploys with
+`--image`), deploy-live (`app_status` until that deployment is ready, within
+`KX_E2E_TIMEOUT`) and deploy-url (the page is served), and secrets (no session printed the
+token). It never calls `rollback` or `set_env`. A kx older than 1.4 skips the run; a kx 1.4
+without `kx mcp` fails.
+
+`scripts/e2e_mcp_test.test.sh` tests it as `e2e.test.sh` tests `e2e.sh`: its functions, then
+whole runs against a fake kx whose `kx mcp` answers JSON-RPC from a state folder, and a fake
+curl as the app: a full run, kx 1.3, a kx 1.4 without `kx mcp`, and bugs (another protocol
+version, a missing tool, a delete tool, a read tool not read-only, the app not listed, a value
+shown, the token printed, bad arguments as `-32602`, an `app_status` warning, no deploys left,
+a refused deploy, a failed deployment, one that never goes live, a stale page), plus the
+missing settings. No workflow runs either script; `ci.yml` only shellchecks them, with every
+script in `scripts/`.
+
 ## Overlap with kx import (1.3.0)
 
 Both branches add to these files; every change here is additive, and `claude/kx-import` was
@@ -249,14 +336,12 @@ the same fields.
 
 ## For the owner
 
-1. **E2E against the real API** (deviation 19): add `scripts/e2e_mcp_test.sh` and a step in
-   the e2e workflow in a follow-up, or ship 1.4.0 on the unit, golden, canary and real-client
-   checks? The e2e token is limited to one app, so `list_apps` would take the app-token path.
-2. **Input-validation errors as `-32602`.** The design (and these tests) answer a missing or
-   unknown argument with JSON-RPC `-32602`. As I recall the 2025-11-25 tools section, it asks
-   servers to report input validation errors as tool results (`isError: true`) so the model
-   can correct itself; I did not re-check the spec text in this session. Claude Code shows a
-   `-32602` to the model as a failed call, so this works either way, but the architect may
-   want to switch to `isError` results for clients on 2025-11-25.
-3. **Docs page:** the agent section should tell users to allow the read tools once (or list
-   them in `permissions.allow`), since Claude Code asks even for read-only tools.
+1. **E2E gate** (deviation 19): `scripts/e2e_mcp_test.sh` is ready but unrun against the real
+   API. Run it in `e2e.yml` after `scripts/e2e.sh run` (it deploys once more, so the gate
+   needs one more deploy a day), run it by hand before tagging 1.4.0, or leave it out? Its
+   self-test could also run in `ci.yml` beside `e2e.test.sh` (45 s); it isn't added either.
+2. **Input-validation errors: resolved.** The spec confirms them as tool execution errors
+   (see "Arguments"); kx mcp now answers so in every version. The design's `-32602` for bad
+   arguments should be updated to match.
+3. **Docs page:** the agent section should copy the README's "allow the read tools" paragraph,
+   with the five names, `/permissions` and `--allowedTools`.
