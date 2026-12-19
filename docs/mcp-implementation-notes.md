@@ -12,7 +12,7 @@ the tests, the check with a real MCP client, and what this branch shares with `k
 | `internal/mcp/jsonrpc.go` | JSON-RPC 2.0 over newline-delimited stdio: a line reader with a 4 MiB cap, message classification (request, notification, client response), error codes, a writer that sends each message as one line through a redactor. |
 | `internal/mcp/server.go` | The server: `initialize` with version negotiation, `ping`, `tools/list`, `tools/call`, one request at a time. The redactor. |
 | `internal/mcp/schema.go` | One description per tool argument that builds both the `inputSchema` and the check of `tools/call` arguments, so the two can't disagree. |
-| `internal/mcp/tools.go` | The eight tools, their annotations, handlers, and the mapping of errors to `isError` results. |
+| `internal/mcp/tools.go` | The nine tools, their annotations, handlers, and the mapping of errors to `isError` results. |
 | `cmd/mcp.go` | `kx mcp`: resolves the login for each tool call and serves on standard input and output. |
 | `cmd/root.go`, `cmd/testdata/help.golden`, `cmd/commands_test.go` | `mcp` in `--help`, under "More commands:", after `scale`. |
 | `README.md`, `CHANGELOG.md` (1.4.0), `CONTRIBUTING.md` (layout row), `Makefile` (two fuzz targets) | Docs. |
@@ -20,11 +20,13 @@ the tests, the check with a real MCP client, and what this branch shares with `k
 
 `go.mod` and `go.sum` are unchanged: no new module (`go mod tidy` leaves no diff).
 
-Tools: `list_apps`, `get_app`, `app_status`, `get_logs` and `usage` read; `deploy`, `rollback`
-and `set_env` change an app. None deletes, and there is no generic passthrough. Every tool
-carries `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` as the design's
-table says (read tools: read-only, idempotent, closed world; `deploy`: open world; `rollback`:
-destructive, open world; `set_env`: idempotent, open world), plus an annotation `title`.
+Tools: `list_apps`, `get_app`, `app_status`, `get_logs` and `usage` read; `create_app` (added
+after review by owner decision, see "create_app") makes an image app; `deploy`, `rollback` and
+`set_env` change an app. None deletes, and there is no generic passthrough. Every tool carries
+`readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` as the design's table
+says (read tools: read-only, idempotent, closed world; `create_app` and `deploy`: open world;
+`rollback`: destructive, open world; `set_env`: idempotent, open world), plus an annotation
+`title`.
 
 ## Protocol versions and the 2026-07-28 revision (final review, CODE-6)
 
@@ -178,14 +180,14 @@ Run here with `GOFLAGS=-p=2` under `systemd-run --user --scope -p MemoryMax=3G`.
 
 | Package | Top-level tests | Subtests | Result |
 |---|---|---|---|
-| `internal/mcp` (new) | 31 (incl. the seed runs of 2 fuzz tests) | 79 | pass |
+| `internal/mcp` (new) | 32 (incl. the seed runs of 2 fuzz tests) | 88 | pass |
 | `cmd` | 278 (6 new: `TestMCP_*`; `TestHelp_FirstScreen_Golden` updated) | 33 | pass |
 | every other package | 431 | 349 | pass, unchanged |
-| `scripts/e2e_mcp_test.test.sh` (new) | 83 checks | | pass (45 s) |
+| `scripts/e2e_mcp_test.test.sh` (new) | 108 checks | | pass (about 60 s) |
 
-`go test -race ./...`: every package with tests (16) passes (740 top-level tests, 461
-subtests, after the review's changes). `FuzzParseMessage` and `FuzzServe` ran 20 s each with
-no finding, and `FuzzServe` 20 s again after the review's changes. `shellcheck -x scripts/*.sh`
+`go test -race ./...`: every package with tests (16) passes (741 top-level tests, 470
+subtests, with `create_app`). `FuzzParseMessage` and `FuzzServe` ran 20 s each with no
+finding, and `FuzzServe` 20 s again after the review's changes and after `create_app`. `shellcheck -x scripts/*.sh`
 (as `ci.yml` runs it) is clean. `gofmt -l .` is empty, `go vet ./...` and `golangci-lint run ./...` (v2.15.0,
 the repo's config) report nothing, `go mod tidy` leaves no diff.
 
@@ -199,10 +201,18 @@ What `internal/mcp` covers:
   JSON, batch, null id, wrong `jsonrpc`, second `initialize`, unknown tool, arguments that are
   an array, all `-32602` or other JSON-RPC errors; missing, unknown and mistyped arguments as
   `invalid_arguments` results), `negotiate_older` (also an `invalid_arguments` result on
-  2024-11-05), `server_discover_fallback`; and `tools_list.golden` (all eight tools, schemas
+  2024-11-05), `server_discover_fallback`; and `tools_list.golden` (all nine tools, schemas
   and annotations).
 - **Every supported version** echoed; 2026-07-28, 2099-01-01 and "" get 2025-11-25. In each
   supported version, bad arguments are an `isError` result and an unknown tool is `-32602`.
+- **create_app** (`TestTools_CreateApp`): name taken (409), the plan's app limit (402
+  `max_apps`), a token for one app and one without Deploy (403), an unanswered create (one
+  `POST /apps`, `may_have_created`), created but the deploy refused (402 deploys a day) and
+  unanswered (retried with one key, `may_have_started`); in every case exactly one create, and
+  neither the name nor the image repeated. Happy paths check the create body (`source_type:
+  image`, port 8080 or the one given) and the deploy body and key; 13 more argument cases.
+  The secret canary has a successful `create_app` and a refused one whose error repeats the
+  token.
 - **Tools:** each tool's happy path with the exact requests sent; 27 `invalid_arguments` cases
   (the old 28 invalid-params cases less the array, which is now a malformed call), each an
   `isError` result with the exact message and fix, sending no request; 7 malformed calls and
@@ -229,7 +239,14 @@ What `internal/mcp` covers:
   drop, or the forgetting of the folder's app each makes a test fail. After the review:
   dropping the CallToolRequest check on `arguments`, or the tool-level `set_env` check, each
   makes a test fail; so does removing, in `scripts/e2e_mcp_test.sh`, the hidden-value check,
-  the token check, the read-only check, or the unsetting of `GITHUB_ACTIONS`.
+  the token check, the read-only check, or the unsetting of `GITHUB_ACTIONS`. For
+  `create_app` (`TestTools_CreateApp`, argument cases, happy paths, canary): retrying the
+  create when unanswered, dropping `may_have_created`, the token message, or `app_created`
+  and `app_id`, creating again after a failed deploy, naming the app in the 409 message,
+  letting a port above 65535 through, and changing or dropping the deploy's key each make a
+  test fail; in the script, calling `create_app` without the opt-in, with the e2e token instead
+  of `KX_E2E_CREATE_TOKEN`, not checking or not masking that token, or needing one deploy
+  instead of two each make the self-test fail.
 
 ## Real-client check (Claude Code)
 
@@ -248,7 +265,8 @@ Kubernetix API on 127.0.0.1 and a kx 1.4.0-local binary built from this branch.
 - **Negotiation.** Claude Code first sent `server/discover` (with 2026-07-28 in `_meta`); kx
   mcp answered `-32601`; Claude Code then sent `initialize` with **2025-11-25**, and kx mcp
   answered **2025-11-25**. Then `notifications/initialized` (no answer) and `tools/list` (8
-  tools). Claude Code listed all eight as `mcp__kubernetix__*`, server status "connected".
+  tools; this was before `create_app`). Claude Code listed all eight as `mcp__kubernetix__*`,
+  server status "connected".
 - **Read-only tools are not run without a grant.** With no `--allowedTools`, the model called
   `list_apps` and Claude Code refused it ("Claude requested permissions to use
   mcp__kubernetix__list_apps, but you haven't granted it yet"); the call never reached kx.
@@ -260,6 +278,52 @@ Kubernetix API on 127.0.0.1 and a kx 1.4.0-local binary built from this branch.
   and 2 of 2 replicas are ready." The fake API saw exactly `GET /apps`, `GET /apps/{id}`,
   `GET /apps/{id}/deployments?limit=5` and `GET /apps/{id}/replicas`. kx wrote nothing to
   standard error. Claude Code accepted the `mimeType` on text content (it ignores it).
+
+## create_app (owner decision, 2026-12-19)
+
+An agent could only deploy to an app that already existed; `create_app` takes it from nothing
+to a running app. As specified: image apps only; arguments `name` (the API's pattern
+`^[a-z0-9]+(-[a-z0-9]+)*$`, at most 63), `image_url` and an optional `port`; no git, upload,
+size, quality tier, sandbox, regions or secrets, so the plan's defaults apply. It follows
+`kx deploy`'s new-app path (`internal/deploy/deploy.go`, `CreateApp` with `SourceType:
+"image"`): `POST /apps`, then `POST /apps/{id}/deployments` with one Idempotency-Key (retried
+with that key on 502/503/504, as `deploy`), and returns `{app, deployment, note}`: the app
+(id, URL, with variable values hidden as everywhere) and the deployment (id, status), as
+`deploy` returns its deployment. Annotations: not read-only, not destructive, not idempotent,
+open world; the description says it creates a NEW app that may count against the plan's app
+limit, and how to read each failure.
+
+- **Sent once.** The create carries no key (Kubernetix doesn't deduplicate it), and the API
+  client never retries a POST without one; the tool also sets `MaxRetries = 0` on its copy of
+  the client to make that plain (removing that line alone changes nothing a test can see).
+  With no clear answer (502/503/504, timeout, network) the result is an error with
+  `may_have_created: true` and a fix that says to look with `list_apps` first.
+- **Never a second app.** Once the create succeeds, nothing creates again. If the first
+  deploy doesn't start, the error says "Kubernetix created the app (app_id …), but its first
+  deploy didn't start." before the deploy's own reason, with `app_created: true`, `app_id`,
+  `deployed: false` (and `may_have_started: true` when unanswered), and a fix that says to
+  deploy to that id rather than create again.
+- **Name taken (409 `duplicate_app`):** "An app with that name already exists in the
+  organization.", fix "Deploy to the existing app with deploy (its app_id is in list_apps), or
+  call create_app with another name." It doesn't look the app up (one more request) and doesn't
+  repeat the name.
+- **Token (403 `token_not_allowed`):** whatever the reason (a token for one app, or no Deploy),
+  "This token can't create apps: creating one needs a token for every app in the organization,
+  with the deploy permission.", fix "Use your kx login (run kx login in a terminal), or set
+  KX_TOKEN to a token for all apps with the Deploy permission (Settings → API tokens)." The
+  code stays Explain's (`token_app_mismatch` for a one-app token, else `token_not_allowed`),
+  with the token's prefix and name.
+- **Plan limit (402 `tier_limit_exceeded`, `max_apps`):** Explain's `plan_limit_reached`
+  ("… has reached its plan's limit for apps."), and every tool's API errors now carry
+  `limit_name` when Kubernetix gives one.
+- **Port:** 8080 when not given, the port `kx deploy` gives an image app (kx can't see which
+  port an image listens on), advertised as the schema's `default`. 1 to 65535: the schema
+  gained a refusing maximum (`top`), since the existing `max` caps (right for `limit`, a guess
+  for a port). As with `limit`, a number sent as a JSON string ("8080") is accepted.
+- **Arguments** are checked like every tool's (`invalid_arguments`, nothing repeated), and
+  nothing is sent when they don't fit.
+- **The README's allow list stays the five read tools**; it now says Claude Code keeps asking
+  before `create_app` too, and that the apps it makes stay until a person deletes them.
 
 ## Allowing the read tools in Claude Code (CODE-1)
 
@@ -311,7 +375,7 @@ its style (one PASS/FAIL/SKIP line per check, GitHub annotations and step summar
 checks skipped once one they need fails, exit 1 on any failure). Each check starts `kx mcp`
 as an agent would, without a terminal and as "any other CI", sends `initialize` (2025-11-25),
 `notifications/initialized` and its requests, and reads the answers with `jq`. Its 13
-checks: version, initialize, tools-list (the eight tools exactly, `readOnlyHint` only on the
+checks: version, initialize, tools-list (the nine tools exactly, `readOnlyHint` only on the
 five read tools), list-apps (the e2e token is for one app, so the app-token path), get-app
 (no value shown), app-status (no warnings), get-logs, usage (at least one deploy left),
 invalid-arguments, deploy (one deploy of `KX_E2E_BASE_IMAGE`, the image `e2e.sh` deploys with
@@ -319,6 +383,18 @@ invalid-arguments, deploy (one deploy of `KX_E2E_BASE_IMAGE`, the image `e2e.sh`
 `KX_E2E_TIMEOUT`) and deploy-url (the page is served), and secrets (no session printed the
 token). It never calls `rollback` or `set_env`. A kx older than 1.4 skips the run; a kx 1.4
 without `kx mcp` fails.
+
+`create_app` is behind an explicit opt-in, because the app it makes stays: kx mcp deletes
+nothing. Without `KX_E2E_CREATE_APP` the run prints `SKIP create-app` and never calls it. With
+`KX_E2E_CREATE_APP=<a new app's name>` it calls `create_app` once with `KX_E2E_CREATE_TOKEN`
+(the e2e token is for one app and gets 403, so a token for all apps with Deploy is needed;
+default `KX_TOKEN`; never printed, and checked in every session's output like `KX_TOKEN`),
+then `app_status` until that app is live (create-app-live), needs two deploys left instead of
+one, and prints `WARN create-app: <name> (<id>) is left in <org>: ... a person must delete it
+in the dashboard` (a warning annotation on GitHub). Deleting it is left to a person. The
+self-test covers the skip, the opt-in run, the one-app token's refusal, a create whose deploy
+didn't start (the warning still names the app), a created app whose deploy fails, the create
+token printed, too few deploys left, and the opt-in naming the e2e app (exit 2).
 
 `scripts/e2e_mcp_test.test.sh` tests it as `e2e.test.sh` tests `e2e.sh`: its functions, then
 whole runs against a fake kx whose `kx mcp` answers JSON-RPC from a state folder, and a fake
@@ -336,7 +412,12 @@ look, the app's page at `/site`), and a throwaway well-formed token, deleted aft
 13 passed, 0 failed, exit 0. The fake saw one `POST .../deployments` and no `rollback` or
 `env` request; neither the run's output nor any session log held the token, the variable's
 value or the deployment's internal `error_message`. That checks the script against the real
-`kx mcp` output shapes, not only the fake kx's.
+`kx mcp` output shapes, not only the fake kx's. Again with `create_app` (a second fake with a
+one-app token and an all-apps token, both throwaway and deleted): with the opt-in, 15 passed,
+exit 0, one `POST /apps` whose body was `{"name":…,"source_type":"image","image_url":…,
+"port":8080}`, and the app it made went live; with the opt-in but only the one-app token,
+create-app failed with "This token can't create apps: …" and the fix above, exit 1. No token
+in any output.
 
 ## Overlap with kx import (1.3.0)
 
@@ -370,3 +451,6 @@ the same fields.
    arguments should be updated to match.
 3. **Docs page:** the agent section should copy the README's "allow the read tools" paragraph,
    with the five names, `/permissions` and `--allowedTools`.
+4. **create_app in the e2e run:** off unless `KX_E2E_CREATE_APP` is set. Running it needs a
+   second secret (a token for all apps with Deploy) and a person to delete each app it makes;
+   a fixed name would fail with 409 from the second run on.

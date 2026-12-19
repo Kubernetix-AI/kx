@@ -429,14 +429,16 @@ entry, VS Code (`.vscode/mcp.json`) the second:
 | `app_status` | The app, its 5 newest deployments and its replicas. |
 | `get_logs` | The app's last lines (1 to 500, default 100) since a time like `30m` or `2d`, oldest first. |
 | `usage` | The plan and its usage, such as deploys today. |
+| `create_app` | Creates a new app from an image (port 8080 unless given) and starts its first deploy. |
 | `deploy` | Deploys an image as a new version, and returns the deployment at once. |
 | `rollback` | Puts an earlier version back (by default the newest earlier one with another image). |
 | `set_env` | Sets and removes environment variables, then deploys (`no_deploy` only saves). |
 
-- **Read and change, never delete.** The first five tools only read. `deploy`, `rollback` and
-  `set_env` change an app and say so to the agent (`rollback` as replacing what's live), so it
-  can ask you first. No tool deletes anything. Claude Code asks before every tool, the read
-  tools included, until you allow it: see below.
+- **Read, create and change, never delete.** The first five tools only read. `create_app`,
+  `deploy`, `rollback` and `set_env` make or change an app and say so to the agent
+  (`rollback` as replacing what's live), so it can ask you first. No tool deletes anything:
+  an app `create_app` makes stays until you delete it in the dashboard. Claude Code asks
+  before every tool, the read tools included, until you allow it: see below.
 - **Tools name the app by id**, from `list_apps`, every time: `KX_APP` and the folder's
   `.kx.json` never choose one. The login is the usual one: `--org`, `KX_ORG`, `.kx.json`,
   your last login, or `KX_TOKEN` in kx mcp's environment. For an agent in CI, keep the token
@@ -448,6 +450,11 @@ entry, VS Code (`.vscode/mcp.json`) the second:
 - **Permissions.** The token's permissions apply as for every command: `deploy` and
   `rollback` need Deploy, `set_env` needs Configure to save and Deploy to deploy. When the
   save works and the deploy doesn't, `set_env` says `"saved": true` with the deploy's error.
+  `create_app` needs your kx login or a token for every app with Deploy (a token for one app
+  can't create apps), and room on the plan for another app. It sends the create once; when
+  the app is made but its first deploy doesn't start, it says `"app_created": true` with the
+  app's id, so the agent deploys to that app instead of creating another. A taken name is an
+  error that points to `deploy`.
 - **Errors** reach the agent as tool results it can read (`"isError": true`), with the code,
   sentence and fix kx would print, the token's prefix and name when Kubernetix gives them, and
   `retry_after_seconds` when Kubernetix asks to slow down. Arguments that don't fit a tool are
@@ -461,7 +468,7 @@ entry, VS Code (`.vscode/mcp.json`) the second:
   found" and carries on with `initialize`.
 
 To let Claude Code run the five read tools without asking, allow them by name, and only them,
-so it still asks you before each `deploy`, `rollback` and `set_env`. Put the rules in
+so it still asks you before each `create_app`, `deploy`, `rollback` and `set_env`. Put the rules in
 `permissions.allow` in `~/.claude/settings.json` (you, in every project) or in a project's
 `.claude/settings.local.json` (you, in that project):
 
@@ -481,8 +488,8 @@ so it still asks you before each `deploy`, `rollback` and `set_env`. Put the rul
 
 or add the same five rules with `/permissions` in Claude Code. With `claude -p`, pass them as
 `--allowedTools "mcp__kubernetix__list_apps,mcp__kubernetix__get_app,mcp__kubernetix__app_status,mcp__kubernetix__get_logs,mcp__kubernetix__usage"`.
-Don't allow `mcp__kubernetix` or `mcp__kubernetix__*`: each allows every kx mcp tool, the three
-that change an app included. The names start `mcp__kubernetix__` because the server was added
+Don't allow `mcp__kubernetix` or `mcp__kubernetix__*`: each allows every kx mcp tool, the four
+that make or change an app included. The names start `mcp__kubernetix__` because the server was added
 as `kubernetix`; with another name, use that.
 
 ## Configuration
