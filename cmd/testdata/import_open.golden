@@ -1,0 +1,9 @@
+--- stderr ---
+We keep a copy of this file to improve import, with secret and environment variable values removed. We delete it after 90 days.
+With --open, these settings (never secret values) are kept for 15 minutes so the dashboard can open them.
+Start with one app:
+  1) web (Deployment, line 1)
+  2) worker (Deployment, line 84)
+Choose [1]: Opening platform.kubernetix.ai so you can finish importing web on Review.
+If your browser didn't open, go to https://platform.kubernetix.ai/apps/new?source=yaml&handoff=hX3k9_aQ-2LmZp7RtV0wYg
+The link works once, for you, for 15 minutes.

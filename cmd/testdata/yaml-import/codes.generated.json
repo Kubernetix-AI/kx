@@ -1,0 +1,1038 @@
+{
+  "_comment": "GENERATED from control-plane/platform-api/src/app_import_rows.go — do not edit by hand. Regenerate: cd control-plane/platform-api && UPDATE_IMPORT_CODES=1 go test ./src/ -run TestImportCodesFile",
+  "labels": [
+    "imported",
+    "changed",
+    "needs_input",
+    "not_used",
+    "not_supported",
+    "not_imported_now"
+  ],
+  "triggers": [
+    "several_workloads",
+    "disk",
+    "statefulset",
+    "daemonset",
+    "job",
+    "cronjob",
+    "helm",
+    "compose",
+    "operator",
+    "init_containers",
+    "sidecar"
+  ],
+  "codes": {
+    "address.default": {
+      "kind": "row",
+      "label": "imported",
+      "field": "address",
+      "params": null
+    },
+    "address.ingress_host": {
+      "kind": "row",
+      "label": "not_used",
+      "field": "address",
+      "params": [
+        "host"
+      ]
+    },
+    "command.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "command",
+      "params": [
+        "command_count",
+        "args_count"
+      ]
+    },
+    "command.too_long": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "command",
+      "params": [
+        "field",
+        "input"
+      ]
+    },
+    "command.working_dir": {
+      "kind": "row",
+      "label": "not_supported",
+      "field": "command",
+      "params": [
+        "path"
+      ]
+    },
+    "env.configmap_missing": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "env",
+      "params": [
+        "configmap",
+        "name",
+        "key",
+        "input"
+      ]
+    },
+    "env.field_ref": {
+      "kind": "row",
+      "label": "not_supported",
+      "field": "env",
+      "params": [
+        "name",
+        "source"
+      ]
+    },
+    "env.from_configmap": {
+      "kind": "row",
+      "label": "imported",
+      "field": "env",
+      "params": [
+        "configmap",
+        "names",
+        "count",
+        "prefix"
+      ]
+    },
+    "env.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "env",
+      "params": [
+        "names",
+        "count"
+      ]
+    },
+    "env.invalid": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "env",
+      "params": [
+        "name",
+        "reason",
+        "input"
+      ]
+    },
+    "env.optional_missing": {
+      "kind": "row",
+      "label": "not_used",
+      "field": "env",
+      "params": [
+        "kind",
+        "ref",
+        "name",
+        "key"
+      ]
+    },
+    "env.placeholder": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "env",
+      "params": [
+        "name",
+        "input"
+      ]
+    },
+    "health.default": {
+      "kind": "row",
+      "label": "imported",
+      "field": "health",
+      "params": null
+    },
+    "health.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "health",
+      "params": [
+        "probe",
+        "path"
+      ]
+    },
+    "health.not_http": {
+      "kind": "row",
+      "label": "changed",
+      "field": "health",
+      "params": [
+        "probe",
+        "type",
+        "used_port"
+      ]
+    },
+    "health.path_invalid": {
+      "kind": "row",
+      "label": "changed",
+      "field": "health",
+      "params": [
+        "probe"
+      ]
+    },
+    "health.plain_http": {
+      "kind": "row",
+      "label": "changed",
+      "field": "health",
+      "params": [
+        "probe"
+      ]
+    },
+    "health.port_changed": {
+      "kind": "row",
+      "label": "changed",
+      "field": "health",
+      "params": [
+        "probe",
+        "file_port",
+        "used_port"
+      ]
+    },
+    "health.startup": {
+      "kind": "row",
+      "label": "not_used",
+      "field": "health",
+      "params": null
+    },
+    "health.timings_changed": {
+      "kind": "row",
+      "label": "changed",
+      "field": "health",
+      "params": [
+        "probe"
+      ]
+    },
+    "image.credential": {
+      "kind": "row",
+      "label": "imported",
+      "field": "image",
+      "params": [
+        "credential",
+        "host"
+      ]
+    },
+    "image.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "image",
+      "params": [
+        "image"
+      ]
+    },
+    "image.invalid": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "image",
+      "params": [
+        "reason",
+        "input"
+      ]
+    },
+    "image.no_tag": {
+      "kind": "row",
+      "label": "imported",
+      "tone": "warn",
+      "field": "image",
+      "params": [
+        "image"
+      ]
+    },
+    "image.other_containers": {
+      "kind": "row",
+      "label": "changed",
+      "field": "image",
+      "params": [
+        "used",
+        "others",
+        "count"
+      ],
+      "trigger": "sidecar"
+    },
+    "name.changed_invalid": {
+      "kind": "row",
+      "label": "changed",
+      "field": "name",
+      "params": [
+        "file_value",
+        "used"
+      ]
+    },
+    "name.changed_taken": {
+      "kind": "row",
+      "label": "changed",
+      "field": "name",
+      "params": [
+        "file_value",
+        "used"
+      ]
+    },
+    "name.from_label": {
+      "kind": "row",
+      "label": "imported",
+      "field": "name",
+      "params": [
+        "label",
+        "file_value",
+        "used"
+      ]
+    },
+    "name.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "name",
+      "params": [
+        "used"
+      ]
+    },
+    "object.analysis_template": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.certificates": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "kind",
+        "name"
+      ]
+    },
+    "object.configmap_env": {
+      "kind": "row",
+      "label": "imported",
+      "params": [
+        "name",
+        "count"
+      ]
+    },
+    "object.crd": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name"
+      ],
+      "trigger": "operator"
+    },
+    "object.custom": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "kind",
+        "group",
+        "name"
+      ]
+    },
+    "object.disk": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "kind",
+        "name"
+      ],
+      "trigger": "disk"
+    },
+    "object.hpa": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.ingress": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.ingress_multi": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name",
+        "count"
+      ]
+    },
+    "object.keda": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.monitoring": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "kind",
+        "name"
+      ]
+    },
+    "object.mounted_files": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "kind",
+        "name",
+        "mount_path"
+      ]
+    },
+    "object.mounted_placeholder": {
+      "kind": "row",
+      "label": "needs_input",
+      "params": [
+        "kind",
+        "mount_path"
+      ]
+    },
+    "object.namespace": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name",
+        "count"
+      ]
+    },
+    "object.network_policy": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.not_object": {
+      "kind": "row",
+      "label": "not_used",
+      "params": null
+    },
+    "object.platform_managed": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "kind",
+        "name"
+      ]
+    },
+    "object.rbac": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "kind",
+        "name"
+      ]
+    },
+    "object.registry_secret": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.rollout_strategy": {
+      "kind": "row",
+      "label": "changed",
+      "params": [
+        "strategy"
+      ]
+    },
+    "object.sealed_secret": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "kind",
+        "name"
+      ]
+    },
+    "object.secret_env": {
+      "kind": "row",
+      "label": "imported",
+      "params": [
+        "name",
+        "count"
+      ]
+    },
+    "object.service": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name",
+        "type",
+        "target_port"
+      ]
+    },
+    "object.tls_secret": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "name"
+      ]
+    },
+    "object.unused": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "kind",
+        "name",
+        "app"
+      ]
+    },
+    "pod.bookkeeping": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "count"
+      ]
+    },
+    "pod.host_access": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "setting"
+      ]
+    },
+    "pod.init_containers": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "names",
+        "count"
+      ],
+      "trigger": "init_containers"
+    },
+    "pod.managed_settings": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "settings",
+        "count"
+      ]
+    },
+    "pod.other_user": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "user"
+      ]
+    },
+    "pod.placement": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "settings"
+      ]
+    },
+    "pod.privileged": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "setting"
+      ]
+    },
+    "pod.pull_secrets": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "count"
+      ]
+    },
+    "pod.unknown_field": {
+      "kind": "row",
+      "label": "not_used",
+      "params": [
+        "field"
+      ]
+    },
+    "port.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "port",
+      "params": [
+        "port",
+        "name"
+      ]
+    },
+    "port.not_http": {
+      "kind": "row",
+      "label": "not_supported",
+      "field": "port",
+      "params": [
+        "port",
+        "protocol"
+      ]
+    },
+    "port.not_set": {
+      "kind": "row",
+      "label": "changed",
+      "field": "port",
+      "params": [
+        "used"
+      ]
+    },
+    "port.privileged": {
+      "kind": "row",
+      "label": "imported",
+      "tone": "warn",
+      "field": "port",
+      "params": [
+        "port"
+      ]
+    },
+    "port.several": {
+      "kind": "row",
+      "label": "changed",
+      "field": "port",
+      "params": [
+        "used",
+        "name",
+        "count"
+      ]
+    },
+    "read.archive": {
+      "kind": "result",
+      "params": null,
+      "client": true
+    },
+    "read.compose": {
+      "kind": "result",
+      "params": null,
+      "trigger": "compose"
+    },
+    "read.helm": {
+      "kind": "result",
+      "params": null,
+      "trigger": "helm"
+    },
+    "read.kustomize": {
+      "kind": "result",
+      "params": null
+    },
+    "read.not_kubernetes": {
+      "kind": "result",
+      "params": null
+    },
+    "read.not_text": {
+      "kind": "result",
+      "params": null
+    },
+    "read.sops": {
+      "kind": "result",
+      "params": null
+    },
+    "read.too_complex": {
+      "kind": "result",
+      "params": [
+        "reason",
+        "limit"
+      ]
+    },
+    "read.too_large": {
+      "kind": "result",
+      "params": [
+        "bytes",
+        "limit"
+      ]
+    },
+    "read.too_many_apps": {
+      "kind": "row",
+      "label": "not_imported_now",
+      "params": [
+        "count",
+        "shown"
+      ]
+    },
+    "read.workflow": {
+      "kind": "result",
+      "params": null
+    },
+    "read.yaml_duplicate_key": {
+      "kind": "result",
+      "params": [
+        "key"
+      ]
+    },
+    "read.yaml_indent": {
+      "kind": "result",
+      "params": null
+    },
+    "read.yaml_syntax": {
+      "kind": "result",
+      "params": null
+    },
+    "read.yaml_tab": {
+      "kind": "result",
+      "params": null
+    },
+    "replicas.above_plan": {
+      "kind": "row",
+      "label": "changed",
+      "field": "replicas",
+      "params": [
+        "wanted",
+        "max",
+        "used"
+      ]
+    },
+    "replicas.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "replicas",
+      "params": [
+        "used"
+      ]
+    },
+    "replicas.invalid": {
+      "kind": "row",
+      "label": "changed",
+      "field": "replicas",
+      "params": [
+        "used"
+      ]
+    },
+    "replicas.pod": {
+      "kind": "row",
+      "label": "imported",
+      "field": "replicas",
+      "params": [
+        "used"
+      ]
+    },
+    "replicas.zero": {
+      "kind": "row",
+      "label": "changed",
+      "field": "replicas",
+      "params": [
+        "wanted",
+        "used"
+      ]
+    },
+    "secret.ambiguous": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.bad_base64": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.empty": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.missing": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.needs_admin": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.no_room": {
+      "kind": "row",
+      "label": "not_supported",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "secret",
+        "key",
+        "room",
+        "wanted"
+      ]
+    },
+    "secret.not_string": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.not_text": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.placeholder": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.renamed": {
+      "kind": "row",
+      "label": "imported",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.sops": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.token_cannot_save": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.too_large": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ]
+    },
+    "secret.unreadable": {
+      "kind": "row",
+      "label": "needs_input",
+      "field": "secrets",
+      "params": [
+        "env_var",
+        "save_as",
+        "secret",
+        "key",
+        "input",
+        "max_kb"
+      ],
+      "client": true
+    },
+    "size.above_largest": {
+      "kind": "row",
+      "label": "changed",
+      "field": "size",
+      "params": [
+        "file_cpu",
+        "file_memory",
+        "used_size"
+      ]
+    },
+    "size.above_plan": {
+      "kind": "row",
+      "label": "changed",
+      "field": "size",
+      "params": [
+        "file_cpu",
+        "file_memory",
+        "wanted_size",
+        "used_size"
+      ]
+    },
+    "size.bad_quantity": {
+      "kind": "row",
+      "label": "changed",
+      "field": "size",
+      "params": [
+        "used_size"
+      ]
+    },
+    "size.gpu": {
+      "kind": "row",
+      "label": "not_supported",
+      "field": "size",
+      "params": [
+        "resource"
+      ]
+    },
+    "size.imported": {
+      "kind": "row",
+      "label": "imported",
+      "field": "size",
+      "params": [
+        "file_cpu",
+        "file_memory",
+        "used_size"
+      ]
+    },
+    "size.not_set": {
+      "kind": "row",
+      "label": "changed",
+      "field": "size",
+      "params": [
+        "used_size"
+      ]
+    },
+    "size.rounded": {
+      "kind": "row",
+      "label": "changed",
+      "field": "size",
+      "params": [
+        "file_cpu",
+        "file_memory",
+        "used_size"
+      ]
+    },
+    "volume.empty_dir": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name",
+        "mount_path"
+      ]
+    },
+    "volume.host_path": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name",
+        "mount_path"
+      ]
+    },
+    "workload.cronjob": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name"
+      ],
+      "trigger": "cronjob"
+    },
+    "workload.daemonset": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name"
+      ],
+      "trigger": "daemonset"
+    },
+    "workload.job": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name"
+      ],
+      "trigger": "job"
+    },
+    "workload.other": {
+      "kind": "row",
+      "label": "not_imported_now",
+      "params": [
+        "kind",
+        "name"
+      ],
+      "trigger": "several_workloads"
+    },
+    "workload.pod": {
+      "kind": "row",
+      "label": "imported",
+      "params": [
+        "name"
+      ]
+    },
+    "workload.replicaset": {
+      "kind": "row",
+      "label": "imported",
+      "params": [
+        "name"
+      ]
+    },
+    "workload.statefulset": {
+      "kind": "row",
+      "label": "not_supported",
+      "params": [
+        "name",
+        "has_disk"
+      ],
+      "trigger": "statefulset"
+    }
+  }
+}

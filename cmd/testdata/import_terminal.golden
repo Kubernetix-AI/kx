@@ -1,0 +1,29 @@
+LABEL          LINE  WHAT WE CREATE                WHY
+imported       4     app web                       from Deployment web
+imported       17    image ghcr.io/acme/web:1.4.2  the container's image
+imported       19    port 8080                     the container's port
+changed        22    size Micro                    the file asks for 512Mi memory; your Free plan runs Micro
+changed        6     replicas 1                    the file asks for 5; your Free plan runs up to 1
+imported       28    env 1 variable                LOG_LEVEL
+imported       30    secret STRIPE_KEY             STRIPE_KEY from Secret stripe, saved as a secret when you deploy
+needs input    35    secret DB_URL                 DB_URL: Secret db isn't in this file
+imported       23    health check                  GET /healthz, from readinessProbe
+imported       -     address                       the app gets its own HTTPS address
+imported       41    -                             Secret stripe: 1 key, saved as a secret when you deploy
+not used       48    -                             Service web: every Kubernetix app gets its own address
+not supported  59    -                             PersistentVolumeClaim data: apps don't have disks
+not supported  69    -                             CronJob nightly: scheduled tasks aren't supported yet
+https://7a7a7a7a-0000-4000-8000-000000000001--acme-corp.apps.example.test
+--- stderr ---
+We keep a copy of this file to improve import, with secret and environment variable values removed. We delete it after 90 days.
+Also in this file: a disk (data) and a CronJob (nightly).
+On Business and Enterprise we personally migrate your services for you.
+  Book a call:          https://cal.example.test/kubernetix/migrate
+  Upgrade to Business:  https://platform.kubernetix.ai/plans?plan=business
+Value for DB_URL (Enter to leave it out): ••••••••••••••••
+Create web and deploy it? [y/N] ✓ Checked   image ghcr.io/acme/web:1.4.2
+✓ Saved     secret STRIPE_KEY
+✓ Saved     secret DB_URL
+✓ Created   app web
+✓ Live      v1  queued → starting → live
+  4 of 5 deploys left today on the Free plan.

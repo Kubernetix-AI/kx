@@ -1,0 +1,156 @@
+{
+  "import_id": "<import_id>",
+  "file": {
+    "bytes": 1528,
+    "documents": 5
+  },
+  "apps": [
+    {
+      "name": "web",
+      "kind": "Deployment",
+      "line": 1,
+      "importable": true,
+      "chosen": true
+    },
+    {
+      "name": "nightly",
+      "kind": "CronJob",
+      "line": 69,
+      "importable": false,
+      "chosen": false
+    }
+  ],
+  "rows": [
+    {
+      "label": "imported",
+      "code": "name.imported",
+      "field": "name",
+      "line": 4,
+      "creates": "app web",
+      "reason": "from Deployment web"
+    },
+    {
+      "label": "imported",
+      "code": "image.imported",
+      "field": "image",
+      "line": 17,
+      "creates": "image ghcr.io/acme/web:1.4.2",
+      "reason": "the container's image"
+    },
+    {
+      "label": "imported",
+      "code": "port.imported",
+      "field": "port",
+      "line": 19,
+      "creates": "port 8080",
+      "reason": "the container's port"
+    },
+    {
+      "label": "changed",
+      "code": "size.above_plan",
+      "field": "size",
+      "line": 22,
+      "creates": "size micro",
+      "reason": "the file asks for 512Mi memory; your Free plan runs Micro"
+    },
+    {
+      "label": "changed",
+      "code": "replicas.above_plan",
+      "field": "replicas",
+      "line": 6,
+      "creates": "replicas 1",
+      "reason": "the file asks for 5; your Free plan runs up to 1"
+    },
+    {
+      "label": "imported",
+      "code": "env.imported",
+      "field": "env",
+      "line": 28,
+      "creates": "env 1 variable",
+      "reason": "LOG_LEVEL"
+    },
+    {
+      "label": "imported",
+      "code": "secret.imported",
+      "field": "secrets",
+      "line": 30,
+      "creates": "secret STRIPE_KEY",
+      "reason": "STRIPE_KEY from Secret stripe, saved as a secret when you deploy"
+    },
+    {
+      "label": "needs_input",
+      "code": "secret.missing",
+      "field": "secrets",
+      "line": 35,
+      "creates": "secret DB_URL",
+      "reason": "DB_URL: Secret db isn't in this file"
+    },
+    {
+      "label": "imported",
+      "code": "health.imported",
+      "field": "health",
+      "line": 23,
+      "creates": "health check",
+      "reason": "GET /healthz, from readinessProbe"
+    },
+    {
+      "label": "imported",
+      "code": "address.default",
+      "field": "address",
+      "line": 0,
+      "creates": "address",
+      "reason": "the app gets its own HTTPS address"
+    },
+    {
+      "label": "imported",
+      "code": "object.secret_env",
+      "field": "",
+      "line": 41,
+      "creates": "-",
+      "reason": "Secret stripe: 1 key, saved as a secret when you deploy"
+    },
+    {
+      "label": "not_used",
+      "code": "object.service",
+      "field": "",
+      "line": 48,
+      "creates": "-",
+      "reason": "Service web: every Kubernetix app gets its own address"
+    },
+    {
+      "label": "not_supported",
+      "code": "object.disk",
+      "field": "",
+      "line": 59,
+      "creates": "-",
+      "reason": "PersistentVolumeClaim data: apps don't have disks"
+    },
+    {
+      "label": "not_supported",
+      "code": "workload.cronjob",
+      "field": "",
+      "line": 69,
+      "creates": "-",
+      "reason": "CronJob nightly: scheduled tasks aren't supported yet"
+    }
+  ],
+  "inputs_needed": [
+    {
+      "key": "secret.DB_URL",
+      "kind": "secret",
+      "line": 35,
+      "code": "secret.missing"
+    }
+  ],
+  "offer": {
+    "shown": true,
+    "triggers": [
+      "disk",
+      "cronjob"
+    ],
+    "book_call_url": "https://cal.example.test/kubernetix/migrate",
+    "plans_url": "https://platform.kubernetix.ai/plans?plan=business"
+  },
+  "created": null,
+  "dry_run": true
+}
