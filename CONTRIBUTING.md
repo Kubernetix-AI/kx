@@ -56,8 +56,9 @@ git diff cmd/testdata
 - **Never print a token** beyond its `kx_` prefix, including in errors and test failures.
 - **Tests first.** Write the failing test, watch it fail, then make it pass. Table-driven
   tests, `-race`, and a fuzz test for anything that parses untrusted input.
-- **Few dependencies.** kx uses the standard library, `spf13/cobra` and `golang.org/x/term`.
-  Ask in an issue before adding another.
+- **Few dependencies.** kx uses the standard library, `spf13/cobra`, `golang.org/x/term` and
+  `gopkg.in/yaml.v3` (`kx import` reads the file's secrets with it). Ask in an issue before
+  adding another.
 - **Commits** use conventional subjects, for example `feat(kx): add kx rollback` or
   `fix(kx): keep the login when logout cannot reach the API`.
 

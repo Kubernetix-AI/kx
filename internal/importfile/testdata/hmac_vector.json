@@ -1,0 +1,9 @@
+{
+  "_comment": "Shared test vectors for the Secret value check (architecture.md §5.4): check = base64url(HMAC-SHA256(key, utf8(value)))[:22], no padding. The Go translator, the browser's secret reader (crypto.subtle) and kx must all produce these. Computed independently with: printf '%s' VALUE | openssl dgst -sha256 -hmac KEY -binary | base64 | tr '+/' '-_' | cut -c1-22. The key and values are fake.",
+  "key_utf8": "kx-test-check-key-0123456789abcd",
+  "vectors": [
+    { "value": "kxcanary-hmac-vector-1", "check": "DmiwUpF-cu-GkNY3N21OZ3" },
+    { "value": "pässwörd ü € 🙂", "check": "2PJbivfUkDZeN7EzwwI_Uk" },
+    { "value": "", "check": "Ld9vRFLRHqVnHSbdF5Z_jf" }
+  ]
+}
