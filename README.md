@@ -435,8 +435,8 @@ entry, VS Code (`.vscode/mcp.json`) the second:
 
 - **Read and change, never delete.** The first five tools only read. `deploy`, `rollback` and
   `set_env` change an app and say so to the agent (`rollback` as replacing what's live), so it
-  can ask you first; Claude Code asks before every tool until you allow it. No tool deletes
-  anything.
+  can ask you first. No tool deletes anything. Claude Code asks before every tool, the read
+  tools included, until you allow it: see below.
 - **Tools name the app by id**, from `list_apps`, every time: `KX_APP` and the folder's
   `.kx.json` never choose one. The login is the usual one: `--org`, `KX_ORG`, `.kx.json`,
   your last login, or `KX_TOKEN` (for an agent in CI: `"env": {"KX_TOKEN": "${env:KX_TOKEN}"}`).
@@ -447,13 +447,40 @@ entry, VS Code (`.vscode/mcp.json`) the second:
   save works and the deploy doesn't, `set_env` says `"saved": true` with the deploy's error.
 - **Errors** reach the agent as tool results it can read (`"isError": true`), with the code,
   sentence and fix kx would print, the token's prefix and name when Kubernetix gives them, and
-  `retry_after_seconds` when Kubernetix asks to slow down.
+  `retry_after_seconds` when Kubernetix asks to slow down. Arguments that don't fit a tool are
+  such a result too (`"error": "invalid_arguments"`), so the agent can call again; it never
+  repeats what the agent sent.
 - **Secrets.** Standard output carries only the protocol, and nothing kx mcp writes holds a
   whole token: anything shaped like one, the app's own log lines included, is cut to its
   prefix. Variable values are never shown back, whatever Kubernetix sends.
 - **Protocol versions** 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, which all start
   with `initialize`. A 2026-07-28 client that first tries `server/discover` gets "method not
   found" and carries on with `initialize`.
+
+To let Claude Code run the five read tools without asking, allow them by name, and only them,
+so it still asks you before each `deploy`, `rollback` and `set_env`. Put the rules in
+`permissions.allow` in `~/.claude/settings.json` (you, in every project) or in a project's
+`.claude/settings.local.json` (you, in that project):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__kubernetix__list_apps",
+      "mcp__kubernetix__get_app",
+      "mcp__kubernetix__app_status",
+      "mcp__kubernetix__get_logs",
+      "mcp__kubernetix__usage"
+    ]
+  }
+}
+```
+
+or add the same five rules with `/permissions` in Claude Code. With `claude -p`, pass them as
+`--allowedTools "mcp__kubernetix__list_apps,mcp__kubernetix__get_app,mcp__kubernetix__app_status,mcp__kubernetix__get_logs,mcp__kubernetix__usage"`.
+Don't allow `mcp__kubernetix` or `mcp__kubernetix__*`: each allows every kx mcp tool, the three
+that change an app included. The names start `mcp__kubernetix__` because the server was added
+as `kubernetix`; with another name, use that.
 
 ## Configuration
 

@@ -20,6 +20,8 @@
   deployments or replicas can't be read, and says which in `warnings`. A rollback is sent once,
   as with `kx rollback`, and refused while a deploy is in progress. Arguments that don't fit a
   tool are a tool result too (`invalid_arguments`), as MCP 2025-11-25 asks, in every version.
+- The README shows how to let Claude Code run the five read tools without asking, while it
+  still asks before each `deploy`, `rollback` and `set_env`.
 - Standard output carries only the protocol. Nothing kx mcp writes holds a whole token (the
   app's log lines included) or a variable's value.
 - Speaks MCP 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A 2026-07-28 client's
