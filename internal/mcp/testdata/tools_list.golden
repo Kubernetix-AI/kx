@@ -76,6 +76,48 @@
         "idempotentHint": false,
         "openWorldHint": true,
         "readOnlyHint": false,
+        "title": "Create an app from an image"
+      },
+      "description": "Create a NEW app from a container image and start its first deploy. The new app may count against the plan's app limit; to deploy to an app that already exists, use deploy. Returns the app (its id and URL) and the deployment right away (status pending): call app_status with the app's id to see whether it went live. If the app is created but its first deploy doesn't start, the result is an error with app_created: true and app_id: deploy to that app, don't create it again. Needs a token for every app in the organization with the deploy permission (or a kx login); a token for one app can't create apps.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "image_url": {
+            "description": "The image to run, e.g. registry.kubernetix.ai/acme-corp/shop-api:1.4.2, an image@sha256 digest, or a public image.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "name": {
+            "description": "The new app's name, unused in the organization: lowercase letters and digits, in words joined by single hyphens, at most 63 characters.",
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "port": {
+            "default": 8080,
+            "description": "The port the app listens on, from 1 to 65535.",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "image_url"
+        ],
+        "type": "object"
+      },
+      "name": "create_app"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
         "title": "Deploy an image"
       },
       "description": "Deploy a container image to an app as a new version. Kubernetix starts the deployment and this returns it right away (status pending): call app_status to see whether it went live. The image must be one Kubernetix can pull, such as registry.kubernetix.ai/<org>/<app>:<tag> or a public image. Needs a token with the deploy permission.",

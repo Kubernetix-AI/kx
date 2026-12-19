@@ -31,6 +31,12 @@ const (
 	// defaultRetryAfter is what a 429 without Retry-After asks the agent
 	// to wait.
 	defaultRetryAfter = 60
+	// defaultPort is the port create_app gives a new app when the agent
+	// names none: kx deploy's choice for an image, which kx can't look into.
+	defaultPort = 8080
+	maxPort     = 65535
+	// maxAppName is the platform's limit on an app name's length.
+	maxAppName = 63
 )
 
 var (
@@ -44,6 +50,8 @@ var (
 	envUnsetNameRe = regexp.MustCompile(`^[-._A-Za-z][-._A-Za-z0-9]{0,255}$`)
 	// imageRe is an image reference: no spaces or control characters.
 	imageRe = regexp.MustCompile(`^[^\s\x00-\x1f\x7f]+$`)
+	// appNameRe is a new app's name: the API's own pattern.
+	appNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 // tool is one MCP tool: its definition for tools/list and its handler.
@@ -72,8 +80,8 @@ type call struct {
 var appIDProp = prop{name: "app_id", kind: kindString, required: true, pattern: idRe, maxLen: 64,
 	desc: "The app's id (the id field from list_apps), not its name."}
 
-// tools are kx mcp's tools, in the order tools/list gives them. They read
-// and deploy; none deletes anything.
+// tools are kx mcp's tools, in the order tools/list gives them. They read,
+// create an app from an image, and deploy; none deletes anything.
 var tools = []tool{
 	{
 		name:        "list_apps",
@@ -98,6 +106,23 @@ var tools = []tool{
 		schema:   schema{appIDProp},
 		readOnly: true, idempotent: true,
 		run: appStatus,
+	},
+	{
+		name:  "create_app",
+		title: "Create an app from an image",
+		description: "Create a NEW app from a container image and start its first deploy. The new app may count against the plan's app limit; to deploy to an app that already exists, use deploy. " +
+			"Returns the app (its id and URL) and the deployment right away (status pending): call app_status with the app's id to see whether it went live. " +
+			"If the app is created but its first deploy doesn't start, the result is an error with app_created: true and app_id: deploy to that app, don't create it again. " +
+			"Needs a token for every app in the organization with the deploy permission (or a kx login); a token for one app can't create apps.",
+		schema: schema{
+			{name: "name", kind: kindString, required: true, pattern: appNameRe, maxLen: maxAppName,
+				desc: "The new app's name, unused in the organization: lowercase letters and digits, in words joined by single hyphens, at most 63 characters."},
+			{name: "image_url", kind: kindString, required: true, pattern: imageRe, maxLen: 1024,
+				desc: "The image to run, e.g. registry.kubernetix.ai/acme-corp/shop-api:1.4.2, an image@sha256 digest, or a public image."},
+			{name: "port", kind: kindInteger, min: 1, top: maxPort, def: defaultPort,
+				desc: "The port the app listens on, from 1 to 65535."}},
+		openWorld: true,
+		run:       createApp,
 	},
 	{
 		name:  "deploy",
@@ -284,11 +309,14 @@ type toolError struct {
 func (e *toolError) Error() string { return e.code + ": " + e.message }
 
 // detailed is an API error with more to say: what became of a change
-// (saved), and a fix that replaces Explain's.
+// (saved), a message and fix that replace Explain's, or a sentence put
+// before Explain's message (lead).
 type detailed struct {
-	err    error
-	fields map[string]any
-	fix    string
+	err     error
+	fields  map[string]any
+	message string
+	lead    string
+	fix     string
 }
 
 func (e *detailed) Error() string { return e.err.Error() }
@@ -299,6 +327,7 @@ func (e *detailed) Unwrap() error { return e.err }
 var toolFixes = map[string]string{
 	"app_not_found":             "Find the app's id with list_apps.",
 	"app_deleting":              "Pick another app with list_apps.",
+	"duplicate_app":             "Deploy to the existing app with deploy (its app_id is in list_apps), or call create_app with another name.",
 	"deployment_not_found":      "See the app's recent deployments with app_status.",
 	"version_not_found":         "See the app's recent deployments with app_status.",
 	"invalid_deployment_status": "Pick a deployment that went live (status ready): see app_status.",
@@ -324,8 +353,13 @@ func errorContent(err error) map[string]any {
 	if fix, ok := toolFixes[p.Code]; ok {
 		out["fix"] = fix
 	}
-	if p.Code == "app_not_found" {
+	// Explain's sentences name the app from the folder's context, which
+	// tools don't have; these don't repeat what the agent sent.
+	switch p.Code {
+	case "app_not_found":
 		out["message"] = "There's no app with that id."
+	case "duplicate_app":
+		out["message"] = "An app with that name already exists in the organization."
 	}
 	var apiErr *api.Error
 	if errors.As(err, &apiErr) {
@@ -339,6 +373,9 @@ func errorContent(err error) map[string]any {
 		if apiErr.Field != "" {
 			out["field"] = apiErr.Field
 		}
+		if apiErr.LimitName != "" {
+			out["limit_name"] = apiErr.LimitName
+		}
 		if apiErr.Status == http.StatusTooManyRequests {
 			secs := int(math.Ceil(apiErr.RetryAfter.Seconds()))
 			if secs <= 0 {
@@ -351,6 +388,12 @@ func errorContent(err error) map[string]any {
 	if errors.As(err, &d) {
 		for k, v := range d.fields {
 			out[k] = v
+		}
+		if d.message != "" {
+			out["message"] = d.message
+		}
+		if d.lead != "" {
+			out["message"] = d.lead + " " + fmt.Sprint(out["message"])
 		}
 		if d.fix != "" {
 			out["fix"] = d.fix
@@ -517,6 +560,53 @@ func deployImage(ctx context.Context, c *call, a args) (any, error) {
 		return nil, err
 	}
 	return deploymentView(*dep), nil
+}
+
+type createOut struct {
+	App        *api.App       `json:"app"`
+	Deployment api.Deployment `json:"deployment"`
+	Note       string         `json:"note"`
+}
+
+// createApp creates an image app and starts its first deploy, as kx deploy
+// does for a new app. The create is sent once: Kubernetix doesn't
+// deduplicate it, so a second try after a lost answer could make a second
+// app. Once the app exists, nothing creates it again: a failed deploy says
+// app_created with the app's id.
+func createApp(ctx context.Context, c *call, a args) (any, error) {
+	once := *c.client
+	once.MaxRetries = 0 // the client doesn't retry a POST without a key anyway; this makes it plain
+	app, err := once.CreateApp(ctx, api.CreateAppRequest{Name: a.str("name"), SourceType: "image", ImageURL: a.str("image_url"), Port: a.integer("port", defaultPort)})
+	if err != nil {
+		switch {
+		case unanswered(err):
+			return nil, &detailed{err: err, fields: map[string]any{"may_have_created": true},
+				fix: "Kubernetix may have created the app: look for it with list_apps before calling create_app again, and if it's there, deploy to it with deploy."}
+		case tokenNotAllowed(err):
+			return nil, &detailed{err: err,
+				message: "This token can't create apps: creating one needs a token for every app in the organization, with the deploy permission.",
+				fix:     "Use your kx login (run kx login in a terminal), or set KX_TOKEN to a token for all apps with the Deploy permission (Settings → API tokens)."}
+		}
+		return nil, err
+	}
+
+	key, err := c.srv.newKey()
+	var dep *api.Deployment
+	if err == nil {
+		dep, err = c.client.CreateDeployment(ctx, app.ID, api.CreateDeploymentRequest{ImageURL: a.str("image_url")}, key)
+	}
+	if err != nil {
+		fields := map[string]any{"app_created": true, "app_id": app.ID, "deployed": false}
+		fix := "Don't call create_app again: the app exists. Fix what stopped the deploy, then deploy to the app with deploy (app_id " + app.ID + ")."
+		if unanswered(err) {
+			fields["may_have_started"] = true
+			fix = "Don't call create_app again: the app exists. Kubernetix may have started its first deploy: check with app_status (app_id " + app.ID + ") before deploying with deploy."
+		}
+		return nil, &detailed{err: err, fields: fields, fix: fix,
+			lead: "Kubernetix created the app (app_id " + app.ID + "), but its first deploy didn't start."}
+	}
+	return createOut{App: appView(app), Deployment: deploymentView(*dep),
+		Note: "Kubernetix created the app and started its first deploy: call app_status with the app's id to see whether it went live."}, nil
 }
 
 type logLine struct {

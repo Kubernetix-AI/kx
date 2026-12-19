@@ -30,6 +30,8 @@ const (
 	appShopID = "6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c"
 	appWebID  = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
+	appNewID = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b" // the id the fake gives a created app
+
 	imgV13 = "registry.kubernetix.ai/acme-corp/shop-api@sha256:1313131313131313131313131313131313131313131313131313131313131313"
 	imgV14 = "registry.kubernetix.ai/acme-corp/shop-api@sha256:1414141414141414141414141414141414141414141414141414141414141414"
 )
@@ -136,6 +138,24 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	appToken := who.Token != nil && who.Token.AppScoped()
 
 	switch {
+	case r.Method == "POST" && path == "/apps":
+		// Creating an app needs a token for every app (and Deploy).
+		if appToken {
+			writeJSON(w, 403, map[string]string{"error": "token_not_allowed", "message": "This API token only works for the app shop-api.", "token_prefix": who.Token.Prefix, "token_name": who.Token.Name})
+			return
+		}
+		var req api.CreateAppRequest
+		_ = json.Unmarshal(body, &req)
+		for _, a := range f.apps {
+			if a.Name == req.Name {
+				writeJSON(w, 409, apiError("duplicate_app", "An app named "+req.Name+" already exists"))
+				return
+			}
+		}
+		a := api.App{ID: appNewID, Name: req.Name, Status: "pending", URL: "https://" + req.Name + ".example.test", SourceType: req.SourceType,
+			ImageURL: req.ImageURL, Port: req.Port, Replicas: 1, CreatedAt: dec19, UpdatedAt: dec19}
+		f.apps = append(f.apps, a)
+		writeJSON(w, 201, a)
 	case r.Method == "GET" && path == "/whoami":
 		writeJSON(w, 200, who)
 	case r.Method == "GET" && path == "/apps":

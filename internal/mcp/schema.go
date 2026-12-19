@@ -35,6 +35,7 @@ type prop struct {
 	maxLen  int            // kindString: bytes; kindStringMap: bytes of each value
 	min     int            // kindInteger
 	max     int            // kindInteger: larger values are capped here, not refused
+	top     int            // kindInteger: larger values are refused (for a port, where a cap would be a guess)
 	def     any            // the default the schema advertises, if any
 	// check, when set, refuses a value of the right type that is still
 	// wrong. It returns what's wrong, never repeating the value.
@@ -65,6 +66,8 @@ func (sc schema) inputSchema() map[string]any {
 			s["minimum"] = p.min
 			if p.max > 0 {
 				s["maximum"] = p.max
+			} else if p.top > 0 {
+				s["maximum"] = p.top
 			}
 		case kindBoolean:
 			s["type"] = "boolean"
@@ -260,6 +263,9 @@ func (p prop) decode(raw json.RawMessage) (any, string) {
 		if f < float64(p.min) {
 			return nil, fmt.Sprintf("must be at least %d.", p.min)
 		}
+		if p.top > 0 && f > float64(p.top) {
+			return nil, fmt.Sprintf("must be at most %d.", p.top)
+		}
 		if p.max > 0 && f > float64(p.max) {
 			f = float64(p.max)
 		}
@@ -313,6 +319,8 @@ func (p prop) patternHelp() string {
 		return "names use letters, digits, -, . and _, and don't start with a digit"
 	case imageRe:
 		return "an image reference with no spaces"
+	case appNameRe:
+		return "lowercase letters and digits, in words joined by single hyphens, at most 63 characters"
 	}
 	return "see the tool's inputSchema"
 }

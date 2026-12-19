@@ -55,6 +55,29 @@ func TestTools_HappyPaths(t *testing.T) {
 				t.Errorf("body = %q", body)
 			}
 		}},
+		{"create_app", "create_app", map[string]any{"name": "shop-worker", "image_url": imgV13}, []string{"POST /apps", "POST /apps/" + appNewID + "/deployments"}, func(t *testing.T, h *harness, c toolCall) {
+			app, dep := c.content["app"].(map[string]any), c.content["deployment"].(map[string]any)
+			if app["id"] != appNewID || app["name"] != "shop-worker" || app["url"] != "https://shop-worker.example.test" ||
+				dep["id"] != "dep-new-00000000-0000-4000-8000-000000000001" || dep["status"] != "pending" || c.content["note"] == "" {
+				t.Errorf("content = %s", c.text)
+			}
+			// An image app on kx deploy's default port, and one deploy key.
+			if body := h.api.bodies["POST /apps"]; len(body) != 1 || body[0] != `{"name":"shop-worker","source_type":"image","image_url":"`+imgV13+`","port":8080}` {
+				t.Errorf("create body = %q", body)
+			}
+			if body := h.api.bodies["POST /apps/"+appNewID+"/deployments"]; len(body) != 1 || body[0] != `{"image_url":"`+imgV13+`"}` {
+				t.Errorf("deploy body = %q", body)
+			}
+			if len(h.api.keys) != 1 {
+				t.Errorf("keys = %q", h.api.keys)
+			}
+		}},
+		{"create_app with a port", "create_app", map[string]any{"name": "web-2", "image_url": "nginx/nginx-unprivileged:1.30-alpine", "port": 3000},
+			[]string{"POST /apps", "POST /apps/" + appNewID + "/deployments"}, func(t *testing.T, h *harness, c toolCall) {
+				if body := h.api.bodies["POST /apps"]; len(body) != 1 || body[0] != `{"name":"web-2","source_type":"image","image_url":"nginx/nginx-unprivileged:1.30-alpine","port":3000}` {
+					t.Errorf("create body = %q", body)
+				}
+			}},
 		{"get_logs defaults", "get_logs", map[string]any{"app_id": shop},
 			[]string{"GET /apps/" + shop + "/logs/runtime?direction=backward&limit=100&start=1797667200000000000"},
 			func(t *testing.T, _ *harness, c toolCall) {
@@ -142,6 +165,19 @@ func TestTools_InvalidArguments(t *testing.T) {
 		{"set_env", map[string]any{"app_id": shop, "unset": "LOG_LEVEL"}, "set_env unset must be an array of strings."},
 		{"set_env", map[string]any{"app_id": shop, "set": map[string]string{"A": "1"}, "unset": []string{"A"}}, "set_env was given A in both set and unset; give each variable once."},
 		{"set_env", map[string]any{"app_id": shop, "set": map[string]string{"A": "1"}, "no_deploy": "yes"}, "set_env no_deploy must be true or false."},
+		{"create_app", map[string]any{}, "create_app needs name (a string)."},
+		{"create_app", map[string]any{"name": "shop-worker"}, "create_app needs image_url (a string)."},
+		{"create_app", map[string]any{"name": "Shop_Worker", "image_url": imgV13}, "create_app name isn't in the right form (lowercase letters and digits, in words joined by single hyphens, at most 63 characters)."},
+		{"create_app", map[string]any{"name": "shop--worker", "image_url": imgV13}, "create_app name isn't in the right form (lowercase letters and digits, in words joined by single hyphens, at most 63 characters)."},
+		{"create_app", map[string]any{"name": "-shop", "image_url": imgV13}, "create_app name isn't in the right form (lowercase letters and digits, in words joined by single hyphens, at most 63 characters)."},
+		{"create_app", map[string]any{"name": "sk_live_canary_0123456789", "image_url": imgV13}, "create_app name isn't in the right form (lowercase letters and digits, in words joined by single hyphens, at most 63 characters)."},
+		{"create_app", map[string]any{"name": strings.Repeat("a", 64), "image_url": imgV13}, "create_app name must be at most 63 characters."},
+		{"create_app", map[string]any{"name": "shop-worker", "image_url": "nginx latest"}, "create_app image_url isn't in the right form (an image reference with no spaces)."},
+		{"create_app", map[string]any{"name": "shop-worker", "image_url": imgV13, "port": 0}, "create_app port must be at least 1."},
+		{"create_app", map[string]any{"name": "shop-worker", "image_url": imgV13, "port": 65536}, "create_app port must be at most 65535."},
+		{"create_app", map[string]any{"name": "shop-worker", "image_url": imgV13, "port": "eighty"}, "create_app port must be a whole number."},
+		{"create_app", map[string]any{"name": "shop-worker", "image_url": imgV13, "size": "large"}, "create_app was given an argument it doesn't take; it takes name, image_url, port."},
+		{"create_app", map[string]any{"name": "shop-worker", "image_url": imgV13, "git_url": "https://github.com/acme/x"}, "create_app was given an argument it doesn't take; it takes name, image_url, port."},
 		{"rollback", map[string]any{"app_id": shop, "to_deployment_id": "v13 please"}, "rollback to_deployment_id isn't in the right form (an id from list_apps or app_status: letters, digits, - and _)."},
 	} {
 		h := newHarness(t)
@@ -540,11 +576,104 @@ func TestTools_NotLoggedIn(t *testing.T) {
 	}
 }
 
+// create_app: the create is sent once; an app that exists is never created
+// again; the refusals say what to do instead.
+func TestTools_CreateApp(t *testing.T) {
+	const (
+		create   = "POST /apps"
+		deployIt = "POST /apps/" + appNewID + "/deployments"
+	)
+	newApp := map[string]any{"name": "shop-worker", "image_url": imgV13}
+	for _, tc := range []struct {
+		name     string
+		args     map[string]any
+		token    string
+		reply    map[string]reply // by "METHOD path" (path without /api/v1)
+		requests []string
+		want     map[string]any
+		message  string // the message starts with this
+		fix      string // the fix holds this
+	}{
+		{"name taken", map[string]any{"name": "shop-api", "image_url": imgV13}, tokCorp, nil, []string{create},
+			map[string]any{"error": "duplicate_app", "message": "An app with that name already exists in the organization.", "status": float64(409)},
+			"", "Deploy to the existing app with deploy"},
+		{"plan's app limit", newApp, tokCorp,
+			map[string]reply{create: {status: 402, body: `{"error":"tier_limit_exceeded","message":"App limit reached","limit_name":"max_apps"}`}},
+			[]string{create}, map[string]any{"error": "plan_limit_reached", "limit_name": "max_apps", "status": float64(402)},
+			"acme-corp has reached its plan's limit for apps.", "Upgrade"},
+		{"token for one app", newApp, tokApp, nil, []string{create},
+			map[string]any{"token_prefix": "kx_00000000", "token_name": "github", "status": float64(403)},
+			"This token can't create apps: creating one needs a token for every app in the organization, with the deploy permission.",
+			"Use your kx login (run kx login in a terminal), or set KX_TOKEN to a token for all apps with the Deploy permission"},
+		{"token without Deploy", newApp, tokCorp,
+			map[string]reply{create: {status: 403, body: `{"error":"token_not_allowed","message":"This API token doesn't have the deploy permission.","token_prefix":"kx_01234567"}`}},
+			[]string{create}, map[string]any{"error": "token_not_allowed"},
+			"This token can't create apps", "all apps with the Deploy permission"},
+		{"create unanswered is sent once", newApp, tokCorp,
+			map[string]reply{create: {status: 502, body: `bad gateway`}},
+			[]string{create}, map[string]any{"error": "server_error", "may_have_created": true},
+			"", "look for it with list_apps before calling create_app again"},
+		{"created, deploy refused", newApp, tokCorp,
+			map[string]reply{deployIt: {status: 402, body: `{"error":"tier_limit_exceeded","message":"Daily deploy limit reached","limit_name":"max_deployments_per_day"}`}},
+			[]string{create, deployIt}, map[string]any{"app_created": true, "app_id": appNewID, "deployed": false, "error": "deploy_limit_reached"},
+			"Kubernetix created the app (app_id " + appNewID + "), but its first deploy didn't start. ", "Don't call create_app again: the app exists."},
+		{"created, deploy unanswered", newApp, tokCorp,
+			map[string]reply{deployIt: {status: 503, body: `unavailable`}},
+			[]string{create, deployIt, deployIt, deployIt, deployIt}, map[string]any{"app_created": true, "app_id": appNewID, "deployed": false, "may_have_started": true},
+			"Kubernetix created the app (app_id " + appNewID + "), but its first deploy didn't start.", "check with app_status (app_id " + appNewID + ")"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.token = tc.token
+			h.api.override = func(r *http.Request, _ []byte) (reply, bool) {
+				rep, ok := tc.reply[r.Method+" "+strings.TrimPrefix(r.URL.Path, "/api/v1")]
+				return rep, ok
+			}
+			c := h.call("create_app", tc.args)
+			if c.rpcErr != nil || !c.isError {
+				t.Fatalf("want an isError result, got %s", c.raw)
+			}
+			if got := h.api.got(); !reflect.DeepEqual(got, tc.requests) {
+				t.Errorf("requests = %q\nwant       %q", got, tc.requests)
+			}
+			for k, v := range tc.want {
+				if !reflect.DeepEqual(c.content[k], v) {
+					t.Errorf("%s = %#v, want %#v (content %s)", k, c.content[k], v, c.text)
+				}
+			}
+			msg, _ := c.content["message"].(string)
+			fix, _ := c.content["fix"].(string)
+			if !strings.HasPrefix(msg, tc.message) || !strings.Contains(fix, tc.fix) || msg == "" || fix == "" {
+				t.Errorf("message %q, fix %q; want a message starting %q and a fix holding %q", msg, fix, tc.message, tc.fix)
+			}
+			// What the agent sent is never repeated: not the name, not the image.
+			if strings.Contains(msg+fix, "shop-worker") || strings.Contains(msg+fix, imgV13) {
+				t.Errorf("the error repeats an argument: %s", c.text)
+			}
+			// However it went, there's never a second create.
+			n := 0
+			for _, r := range h.api.got() {
+				if r == create {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%d creates", n)
+			}
+			// Every deploy try used the one key.
+			if len(slices.Compact(slices.Clone(h.api.keys))) > 1 {
+				t.Errorf("keys = %q", h.api.keys)
+			}
+		})
+	}
+}
+
 func TestTools_Annotations(t *testing.T) {
 	want := map[string][4]bool{ // readOnly, destructive, idempotent, openWorld
 		"list_apps":  {true, false, true, false},
 		"get_app":    {true, false, true, false},
 		"app_status": {true, false, true, false},
+		"create_app": {false, false, false, true},
 		"deploy":     {false, false, false, true},
 		"get_logs":   {true, false, true, false},
 		"rollback":   {false, true, false, true},

@@ -208,7 +208,7 @@ func TestServer_ToolListGolden(t *testing.T) {
 	}
 	golden(t, "tools_list", pretty.String())
 
-	want := []string{"list_apps", "get_app", "app_status", "deploy", "get_logs", "rollback", "set_env", "usage"}
+	want := []string{"list_apps", "get_app", "app_status", "create_app", "deploy", "get_logs", "rollback", "set_env", "usage"}
 	if len(resp.Result.Tools) != len(want) {
 		t.Fatalf("%d tools, want %d", len(resp.Result.Tools), len(want))
 	}
@@ -228,7 +228,7 @@ func TestServer_ToolListGolden(t *testing.T) {
 			t.Errorf("%s: inputSchema = %v", name, schema)
 		}
 		readOnly := ann["readOnlyHint"].(bool)
-		changes := name == "deploy" || name == "rollback" || name == "set_env"
+		changes := name == "create_app" || name == "deploy" || name == "rollback" || name == "set_env"
 		if readOnly == changes {
 			t.Errorf("%s: readOnlyHint = %v", name, readOnly)
 		}

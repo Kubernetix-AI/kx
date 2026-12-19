@@ -31,6 +31,9 @@ func TestSecretCanary(t *testing.T) {
 		case r.Method == "PATCH" && bytes.Contains(body, []byte("REFUSE_ME")):
 			// A validation error that repeats the value it was sent.
 			return reply{status: 400, body: `{"error":"validation_error","message":"value ` + newSecret + ` is not allowed","field":"env_vars.REFUSE_ME","hint":"not ` + newSecret + `"}`}, true
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/v1/apps") && bytes.Contains(body, []byte("leaky-app")):
+			// A refused create that repeats the token it was sent.
+			return reply{status: 400, body: `{"error":"validation_error","message":"token ` + tokCorp + ` may not create apps here","hint":"ask ` + tokCorp + `"}`}, true
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments") && bytes.Equal(body, []byte("{}")):
 			return reply{status: 403, body: `{"error":"token_not_allowed","message":"This API token (` + tokCorp + `) doesn't have the deploy permission.","token_prefix":"kx_01234567"}`}, true
 		}
@@ -50,6 +53,8 @@ func TestSecretCanary(t *testing.T) {
 		`{"name":"rollback","arguments":{"app_id":"` + shop + `"}}`,
 		`{"name":"set_env","arguments":{"app_id":"` + shop + `","set":{"sk_live_canary_value_0123456789=oops":"x"}}}`,
 		`{"name":"get_app","arguments":{"app_id":"` + shop + `","` + newSecret + `":1}}`,
+		`{"name":"create_app","arguments":{"name":"canary-app","image_url":"` + imgV13 + `"}}`,
+		`{"name":"create_app","arguments":{"name":"leaky-app","image_url":"` + imgV13 + `"}}`,
 		`{"name":"` + newSecret + `","arguments":{}}`,
 		`{"name":"set_env","arguments":["` + newSecret + `"]}`,
 	}
@@ -115,11 +120,12 @@ func TestSecretCanary(t *testing.T) {
 			check("content text", c.Text)
 		}
 	}
-	// 12 results, 4 of them isError (the refused value, the refused deploy
-	// after a save, and two invalid_arguments: a NAME=VALUE name, an
-	// argument named like the secret), and 2 JSON-RPC invalid params (a tool
-	// named like the secret, arguments that are an array holding it).
-	if results != 12 || errorsSeen != 4 || rpcErrors != 2 {
+	// 14 results, 5 of them isError (the refused value, the refused deploy
+	// after a save, the refused create that repeats the token, and two
+	// invalid_arguments: a NAME=VALUE name, an argument named like the
+	// secret), and 2 JSON-RPC invalid params (a tool named like the secret,
+	// arguments that are an array holding it).
+	if results != 14 || errorsSeen != 5 || rpcErrors != 2 {
 		t.Fatalf("results %d, isError results %d, JSON-RPC errors %d: the canary didn't cover what it should", results, errorsSeen, rpcErrors)
 	}
 	if !strings.Contains(stdout, "kx_01234567…") {
