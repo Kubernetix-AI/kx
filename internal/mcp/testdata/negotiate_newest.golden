@@ -1,0 +1,7 @@
+--> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"golden-client","version":"1.0"}}}
+<-- {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"kubernetix","version":"1.3.0-test"}}}
+--> {"jsonrpc":"2.0","method":"notifications/initialized"}
+--> {"jsonrpc":"2.0","id":2,"method":"ping"}
+<-- {"jsonrpc":"2.0","id":2,"result":{}}
+--> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_apps","arguments":{}}}
+<-- {"jsonrpc":"2.0","id":3,"result":{"content":[{"mimeType":"application/json","text":"{\"apps\":[{\"id\":\"6f1c2a9e-3b7d-4e21-9c0a-5d8e7f6a1b2c\",\"name\":\"shop-api\",\"status\":\"ready\",\"url\":\"https://shop-api.example.test\",\"image_url\":\"registry.kubernetix.ai/acme-corp/shop-api@sha256:1414141414141414141414141414141414141414141414141414141414141414\",\"port\":8080,\"replicas\":2,\"latest_release_version\":15,\"created_at\":\"2026-12-17T09:00:00Z\",\"updated_at\":\"2026-12-19T08:00:00Z\"},{\"id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"name\":\"web\",\"status\":\"failed\",\"port\":3000,\"replicas\":1,\"latest_release_version\":1,\"created_at\":\"2026-12-18T09:00:00Z\",\"updated_at\":\"2026-12-18T09:00:00Z\"}],\"count\":2}","type":"text"}],"isError":false}}
