@@ -33,6 +33,12 @@
 - Speaks MCP 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A 2026-07-28 client's
   `server/discover` probe gets "method not found", and the client falls back to `initialize`.
 
+### Security
+
+- Built with Go 1.27.5, which includes four standard-library security fixes (GO-2026-7052,
+  GO-2026-7051, GO-2026-7049, GO-2026-7038). Earlier releases were built with Go 1.27.4; we
+  recommend upgrading.
+
 ## 1.2.0
 
 ### Fewer steps to a first deploy
