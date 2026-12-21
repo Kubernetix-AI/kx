@@ -405,7 +405,7 @@ them.
 
 ### AI agents (kx mcp)
 
-`kx mcp` (kx 1.4 or later) lets an AI coding agent manage your apps with your kx login. It is
+`kx mcp` (kx 1.3 or later) lets an AI coding agent manage your apps with your kx login. It is
 an [MCP](https://modelcontextprotocol.io) server on standard input and output: add it to the
 agent rather than running it yourself. The command is `kx`, the argument `mcp`.
 

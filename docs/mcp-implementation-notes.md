@@ -1,9 +1,10 @@
-# kx mcp: implementation notes (PR 1, kx 1.4.0)
+# kx mcp: implementation notes (PR 1, kx 1.3.0)
 
 These notes go with the approved design, *Architecture: AI Agent Access (kx mcp, OpenAPI spec,
 docs page)*, 2026-12-19. They list what was built, where it departs from the design and why,
 the tests, the check with a real MCP client, and what this branch shares with `kx import`
-(1.3.0, branch `claude/kx-import`).
+(branch `claude/kx-import`). On 2026-12-21 the owner decided that kx mcp ships first, as kx
+1.3.0, and kx import follows as 1.4.0.
 
 ## What was built
 
@@ -15,7 +16,7 @@ the tests, the check with a real MCP client, and what this branch shares with `k
 | `internal/mcp/tools.go` | The nine tools, their annotations, handlers, and the mapping of errors to `isError` results. |
 | `cmd/mcp.go` | `kx mcp`: resolves the login for each tool call and serves on standard input and output. |
 | `cmd/root.go`, `cmd/testdata/help.golden`, `cmd/commands_test.go` | `mcp` in `--help`, under "More commands:", after `scale`. |
-| `README.md`, `CHANGELOG.md` (1.4.0), `CONTRIBUTING.md` (layout row), `Makefile` (two fuzz targets) | Docs. |
+| `README.md`, `CHANGELOG.md` (1.3.0), `CONTRIBUTING.md` (layout row), `Makefile` (two fuzz targets) | Docs. |
 | `scripts/e2e_mcp_test.sh`, `scripts/e2e_mcp_test.test.sh` | The e2e script against the real Kubernetix, and its self-test against a fake kx (see "E2E script"). |
 
 `go.mod` and `go.sum` are unchanged: no new module (`go mod tidy` leaves no diff).
@@ -251,7 +252,8 @@ What `internal/mcp` covers:
 ## Real-client check (Claude Code)
 
 Run on 2026-12-19 with Claude Code 2.1.351 (`claude -p`, model `haiku`), against a local fake
-Kubernetix API on 127.0.0.1 and a kx 1.4.0-local binary built from this branch.
+Kubernetix API on 127.0.0.1 and a kx binary built from this branch (as 1.4.0-local: the release
+was still planned as 1.4.0 then).
 
 - **Isolation.** kx got a temporary `KX_CONFIG_DIR` (holding the public test-vector token, never
   printed) and a temporary `HOME`; `KX_API_URL` pointed at the fake. The server was given with
@@ -381,7 +383,7 @@ five read tools), list-apps (the e2e token is for one app, so the app-token path
 invalid-arguments, deploy (one deploy of `KX_E2E_BASE_IMAGE`, the image `e2e.sh` deploys with
 `--image`), deploy-live (`app_status` until that deployment is ready, within
 `KX_E2E_TIMEOUT`) and deploy-url (the page is served), and secrets (no session printed the
-token). It never calls `rollback` or `set_env`. A kx older than 1.4 skips the run; a kx 1.4
+token). It never calls `rollback` or `set_env`. A kx older than 1.3 skips the run; a kx 1.3
 without `kx mcp` fails.
 
 `create_app` is behind an explicit opt-in, because the app it makes stays: kx mcp deletes
@@ -398,7 +400,7 @@ token printed, too few deploys left, and the opt-in naming the e2e app (exit 2).
 
 `scripts/e2e_mcp_test.test.sh` tests it as `e2e.test.sh` tests `e2e.sh`: its functions, then
 whole runs against a fake kx whose `kx mcp` answers JSON-RPC from a state folder, and a fake
-curl as the app: a full run, kx 1.3, a kx 1.4 without `kx mcp`, and bugs (another protocol
+curl as the app: a full run, kx 1.2, a kx 1.3 without `kx mcp`, and bugs (another protocol
 version, a missing tool, a delete tool, a read tool not read-only, the app not listed, a value
 shown, the token printed, bad arguments as `-32602`, an `app_status` warning, no deploys left,
 a refused deploy, a failed deployment, one that never goes live, a stale page), plus the
@@ -406,9 +408,10 @@ missing settings. No workflow runs either script; `ci.yml` only shellchecks them
 script in `scripts/`.
 
 Dry run with the real binary: `scripts/e2e_mcp_test.sh run` with kx built from this branch
-(1.4.0-local), `KX_API_URL` pointed at a local fake Kubernetix on 127.0.0.1 (an app-scoped
-token, `GET /apps` refused as for the e2e token, a deployment that goes ready on the third
-look, the app's page at `/site`), and a throwaway well-formed token, deleted afterwards:
+(1.4.0-local, before the release became 1.3.0), `KX_API_URL` pointed at a local fake
+Kubernetix on 127.0.0.1 (an app-scoped token, `GET /apps` refused as for the e2e token, a
+deployment that goes ready on the third look, the app's page at `/site`), and a throwaway
+well-formed token, deleted afterwards:
 13 passed, 0 failed, exit 0. The fake saw one `POST .../deployments` and no `rollback` or
 `env` request; neither the run's output nor any session log held the token, the variable's
 value or the deployment's internal `error_message`. That checks the script against the real
@@ -419,7 +422,7 @@ exit 0, one `POST /apps` whose body was `{"name":…,"source_type":"image","imag
 create-app failed with "This token can't create apps: …" and the fix above, exit 1. No token
 in any output.
 
-## Overlap with kx import (1.3.0)
+## Overlap with kx import (now 1.4.0)
 
 Both branches add to these files; every change here is additive, and `claude/kx-import` was
 read, never edited.
@@ -429,7 +432,7 @@ read, never edited.
 | `cmd/root.go` | `"import"` after `"apps"` in `commandOrder` | `"mcp"` after `"scale"` | Same line: a textual conflict. Keep both. |
 | `cmd/commands_test.go` | `"import"` in the "More commands" list | `"mcp"` in the same list | Same line: keep both. |
 | `cmd/testdata/help.golden` | an `import` line after `apps` | an `mcp` line after `scale` | Separate hunks; regenerate with `go test ./cmd -update` and review. |
-| `CHANGELOG.md` | `## 1.3.0` under `## Unreleased` | `## 1.4.0` under `## Unreleased` | Same place: put 1.4.0 above 1.3.0. |
+| `CHANGELOG.md` | `## 1.3.0` under `## Unreleased` | `## 1.3.0 (2026-12-21)` under `## Unreleased` | Same heading: kx import's section becomes `## 1.4.0`, above this released 1.3.0. |
 | `README.md` | "Import a Kubernetes file", before "Your apps"; other lines | "AI agents (kx mcp)" before "Configuration"; one row in the "Your account" table | Separate places; should merge cleanly. |
 | `CONTRIBUTING.md` | the dependencies line | a layout-table row for `internal/mcp` | Separate places. |
 | `Makefile` | two fuzz lines at the end of `fuzz` | two fuzz lines after the deploy ones | Separate places. |
@@ -444,8 +447,9 @@ the same fields.
 
 1. **E2E gate** (deviation 19): `scripts/e2e_mcp_test.sh` is ready but unrun against the real
    API. Run it in `e2e.yml` after `scripts/e2e.sh run` (it deploys once more, so the gate
-   needs one more deploy a day), run it by hand before tagging 1.4.0, or leave it out? Its
-   self-test could also run in `ci.yml` beside `e2e.test.sh` (45 s); it isn't added either.
+   needs one more deploy a day), run it by hand before a release, or leave it out? kx 1.3.0
+   ships with it unwired: the release's e2e gate runs only `scripts/e2e.sh`. Its self-test
+   could also run in `ci.yml` beside `e2e.test.sh` (45 s); it isn't added either.
 2. **Input-validation errors: resolved.** The spec confirms them as tool execution errors
    (see "Arguments"); kx mcp now answers so in every version. The design's `-32602` for bad
    arguments should be updated to match.

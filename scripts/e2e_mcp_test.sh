@@ -32,8 +32,8 @@
 # KX_E2E_BASE_IMAGE, app_status until that deployment is live, the app's URL
 # serving its page, and no session printing the token. Every check prints
 # one line, "PASS name: what happened", "FAIL name: ..." or "SKIP name: why",
-# as scripts/e2e.sh does. A kx older than 1.4 has no kx mcp, and the run is
-# skipped; a kx 1.4 or newer without it fails. The run exits 1 when any
+# as scripts/e2e.sh does. A kx older than 1.3 has no kx mcp, and the run is
+# skipped; a kx 1.3 or newer without it fails. The run exits 1 when any
 # check failed.
 #
 # The run deploys once and leaves the app live with KX_E2E_BASE_IMAGE, as
@@ -48,7 +48,7 @@
 # KX_E2E_CREATE_APP the create-app check is skipped.
 set -uo pipefail
 
-FEATURES_SINCE=1.4
+FEATURES_SINCE=1.3
 PROTOCOL=2025-11-25
 READ_TOOLS="app_status get_app get_logs list_apps usage"
 ALL_TOOLS="app_status create_app deploy get_app get_logs list_apps rollback set_env usage"
@@ -135,7 +135,7 @@ can_run() {
 contains() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
 
 # version_at_least VERSION MAJOR.MINOR: whether VERSION's major.minor is at
-# least MAJOR.MINOR (1.4.0-rc.1 counts as 1.4; "dev" as nothing).
+# least MAJOR.MINOR (1.3.0-rc.1 counts as 1.3; "dev" as nothing).
 version_at_least() {
   local v="${1#v}" want_major="${2%%.*}" want_minor="${2#*.}"
   [[ "$v" =~ ^([0-9]+)\.([0-9]+)\. ]] || return 1

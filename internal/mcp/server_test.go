@@ -175,7 +175,7 @@ func TestServer_NegotiatesEverySupportedVersion(t *testing.T) {
 		if resp.Result.ProtocolVersion != tc.want || srv.ProtocolVersion() != tc.want {
 			t.Errorf("asked %q: got %q (server says %q), want %q", tc.asked, resp.Result.ProtocolVersion, srv.ProtocolVersion(), tc.want)
 		}
-		if resp.Result.ServerInfo["name"] != "kubernetix" || resp.Result.ServerInfo["version"] != "1.4.0-test" {
+		if resp.Result.ServerInfo["name"] != "kubernetix" || resp.Result.ServerInfo["version"] != "1.3.0-test" {
 			t.Errorf("serverInfo = %v", resp.Result.ServerInfo)
 		}
 		if _, ok := resp.Result.Capabilities["tools"]; !ok || len(resp.Result.Capabilities) != 1 {

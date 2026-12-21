@@ -39,11 +39,12 @@ expect_not_in() { # NAME NEEDLE FILE
 source "$SCRIPT"
 
 at_least() { if version_at_least "$1" "$2"; then echo yes; else echo no; fi; }
-expect_eq "1.4.0 is at least 1.4" yes "$(at_least 1.4.0 1.4)"
-expect_eq "1.4.0-rc.1 is at least 1.4" yes "$(at_least 1.4.0-rc.1 1.4)"
-expect_eq "2.0.0 is at least 1.4" yes "$(at_least 2.0.0 1.4)"
-expect_eq "1.3.0 is not at least 1.4" no "$(at_least 1.3.0 1.4)"
-expect_eq "dev is not at least 1.4" no "$(at_least dev 1.4)"
+expect_eq "1.3.0 is at least 1.3" yes "$(at_least 1.3.0 1.3)"
+expect_eq "1.3.0-rc.1 is at least 1.3" yes "$(at_least 1.3.0-rc.1 1.3)"
+expect_eq "2.0.0 is at least 1.3" yes "$(at_least 2.0.0 1.3)"
+expect_eq "1.4.0 is at least 1.3" yes "$(at_least 1.4.0 1.3)"
+expect_eq "1.2.0 is not at least 1.3" no "$(at_least 1.2.0 1.3)"
+expect_eq "dev is not at least 1.3" no "$(at_least dev 1.3)"
 
 expect_eq "seconds_of takes minutes" 480 "$(seconds_of 8m)"
 expect_eq "seconds_of takes hours" 3600 "$(seconds_of 1h)"
@@ -84,7 +85,7 @@ set -uo pipefail
 S="$FAKE_STATE"
 bugs=",${FAKE_BUG:-},"
 bug() { case "$bugs" in *",$1,"*) return 0 ;; esac; return 1; }
-version="${FAKE_VERSION:-1.4.0}"
+version="${FAKE_VERSION:-1.3.0}"
 which_token() {
   if [ -z "${KX_TOKEN:-}" ]; then echo unset
   elif [ -n "${FAKE_CREATE_TOKEN:-}" ] && [ "$KX_TOKEN" = "$FAKE_CREATE_TOKEN" ]; then echo create
@@ -276,10 +277,10 @@ rc_of() { cat "$TMP/$1.rc"; }
 state_of() { cat "$TMP/$1.state/$2" 2>/dev/null; }
 
 e2e full GITHUB_STEP_SUMMARY="$TMP/full.summary"
-expect_eq "kx 1.4: the run passes" 0 "$(rc_of full)"
+expect_eq "kx 1.3: the run passes" 0 "$(rc_of full)"
 for line in \
-  "PASS version: kx 1.4.0 has kx mcp" \
-  "PASS initialize: kx mcp answers initialize with 2025-11-25 as kubernetix 1.4.0" \
+  "PASS version: kx 1.3.0 has kx mcp" \
+  "PASS initialize: kx mcp answers initialize with 2025-11-25 as kubernetix 1.3.0" \
   "PASS tools-list: tools/list has the nine tools, none that deletes; readOnlyHint only on app_status get_app get_logs list_apps usage" \
   "PASS list-apps: list_apps finds kx-ci-e2e (app-1) among 1 app(s): This token is for one app, so only that app is listed." \
   "PASS get-app: get_app shows kx-ci-e2e at https://kx-ci-e2e.example.test, status ready, 1 variable(s) with values hidden" \
@@ -292,34 +293,34 @@ for line in \
   "PASS deploy-url: https://kx-ci-e2e.example.test answers 200 with the page of nginx/nginx-unprivileged:1.30-alpine" \
   "SKIP create-app: not run: create_app makes a new app that only a person can delete. Set KX_E2E_CREATE_APP" \
   "PASS secrets: no kx mcp session printed a token"; do
-  expect_in "kx 1.4: ${line%%:*}" "$line" "$TMP/full.out"
+  expect_in "kx 1.3: ${line%%:*}" "$line" "$TMP/full.out"
 done
-expect_not_in "kx 1.4: nothing fails" "FAIL " "$TMP/full.out"
-expect_eq "kx 1.4: only create-app is skipped" 1 "$(grep -c '^SKIP ' "$TMP/full.out")"
-expect_in "kx 1.4: the summary counts the checks and the deploy" "e2e mcp: 13 passed, 0 failed, 1 skipped; deploys: 1 this run, 99 of 100 left today in e2e-gi42" "$TMP/full.out"
-expect_not_in "kx 1.4: create_app isn't called without the opt-in" "call create_app" "$TMP/full.calls"
-expect_eq "kx 1.4: the platform saw one deploy" 1 "$(state_of full used)"
-expect_eq "kx 1.4: the deploy was the base image" nginx/nginx-unprivileged:1.30-alpine "$(state_of full dep)"
-expect_not_in "kx 1.4: the token is never printed" "$FAKE_TOKEN" "$TMP/full.out"
-expect_in "kx 1.4: kx mcp runs as a CI, without a terminal, with the token" "mcp | GITHUB_ACTIONS= CI=true token=set tty=no" "$TMP/full.calls"
-expect_not_in "kx 1.4: rollback is never called" "call rollback" "$TMP/full.calls"
-expect_not_in "kx 1.4: set_env is never called" "call set_env" "$TMP/full.calls"
-expect_eq "kx 1.4: one deploy call" 1 "$(grep -c '^call deploy$' "$TMP/full.calls")"
-expect_in "kx 1.4: the job summary has a table" "| PASS | deploy |" "$TMP/full.summary"
+expect_not_in "kx 1.3: nothing fails" "FAIL " "$TMP/full.out"
+expect_eq "kx 1.3: only create-app is skipped" 1 "$(grep -c '^SKIP ' "$TMP/full.out")"
+expect_in "kx 1.3: the summary counts the checks and the deploy" "e2e mcp: 13 passed, 0 failed, 1 skipped; deploys: 1 this run, 99 of 100 left today in e2e-gi42" "$TMP/full.out"
+expect_not_in "kx 1.3: create_app isn't called without the opt-in" "call create_app" "$TMP/full.calls"
+expect_eq "kx 1.3: the platform saw one deploy" 1 "$(state_of full used)"
+expect_eq "kx 1.3: the deploy was the base image" nginx/nginx-unprivileged:1.30-alpine "$(state_of full dep)"
+expect_not_in "kx 1.3: the token is never printed" "$FAKE_TOKEN" "$TMP/full.out"
+expect_in "kx 1.3: kx mcp runs as a CI, without a terminal, with the token" "mcp | GITHUB_ACTIONS= CI=true token=set tty=no" "$TMP/full.calls"
+expect_not_in "kx 1.3: rollback is never called" "call rollback" "$TMP/full.calls"
+expect_not_in "kx 1.3: set_env is never called" "call set_env" "$TMP/full.calls"
+expect_eq "kx 1.3: one deploy call" 1 "$(grep -c '^call deploy$' "$TMP/full.calls")"
+expect_in "kx 1.3: the job summary has a table" "| PASS | deploy |" "$TMP/full.summary"
 
 e2e github GITHUB_ACTIONS=true FAKE_BUG=show-env
 expect_in "on GitHub, a failure is an annotation" "::error title=e2e mcp get-app::get_app showed the value of LOG_LEVEL" "$TMP/github.out"
 expect_in "on GitHub, kx mcp's output is folded" "::group::kx mcp output: reads" "$TMP/github.out"
 expect_in "on GitHub, kx mcp still runs as any other CI" "mcp | GITHUB_ACTIONS= CI=true" "$TMP/github.calls"
 
-e2e old FAKE_VERSION=1.3.0 FAKE_NO_MCP=1
-expect_eq "kx 1.3: the run passes" 0 "$(rc_of old)"
-expect_in "kx 1.3: the run is skipped" "SKIP mcp: kx 1.3.0 has no kx mcp (kx 1.4 added it), so the run is skipped" "$TMP/old.out"
-expect_in "kx 1.3: nothing deployed" "deploys: 0 this run" "$TMP/old.out"
+e2e old FAKE_VERSION=1.2.0 FAKE_NO_MCP=1
+expect_eq "kx 1.2: the run passes" 0 "$(rc_of old)"
+expect_in "kx 1.2: the run is skipped" "SKIP mcp: kx 1.2.0 has no kx mcp (kx 1.3 added it), so the run is skipped" "$TMP/old.out"
+expect_in "kx 1.2: nothing deployed" "deploys: 0 this run" "$TMP/old.out"
 
 e2e missing FAKE_NO_MCP=1
-expect_eq "a kx 1.4.0 without kx mcp fails" 1 "$(rc_of missing)"
-expect_in "a kx 1.4.0 without kx mcp says so" "FAIL mcp: kx 1.4.0 has no kx mcp, which kx 1.4 added" "$TMP/missing.out"
+expect_eq "a kx 1.3.0 without kx mcp fails" 1 "$(rc_of missing)"
+expect_in "a kx 1.3.0 without kx mcp says so" "FAIL mcp: kx 1.3.0 has no kx mcp, which kx 1.3 added" "$TMP/missing.out"
 
 e2e oldver FAKE_BUG=old-version
 expect_in "a different protocol version fails initialize" "FAIL initialize:" "$TMP/oldver.out"

@@ -314,7 +314,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) options() Options {
 	return Options{
-		Version: "1.4.0-test",
+		Version: "1.3.0-test",
 		NewSession: func() (Session, string, error) {
 			if h.sessionErr != nil {
 				return nil, "", h.sessionErr
