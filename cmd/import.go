@@ -759,6 +759,7 @@ func (r *importRun) applyToRows() {
 			for i := range r.rows {
 				if p := rowParams(r.rows[i].Params); p.s("input") == k && strings.HasPrefix(r.rows[i].Code, "env.") {
 					at = i
+					break
 				}
 			}
 		} else {
@@ -786,7 +787,10 @@ func (r *importRun) applyToRows() {
 				if !strings.HasPrefix(row.Code, prefix) || rowCreates(row, "") == "-" {
 					continue
 				}
-				if prefix == "command." && or(rowParams(row.Params).s("field"), "command") != k {
+				// The command and the arguments share rows: replace only a
+				// row about this one (command.imported is about both, and
+				// stays).
+				if prefix == "command." && rowParams(row.Params).s("field") != k {
 					continue
 				}
 				at = i
@@ -802,19 +806,21 @@ func (r *importRun) applyToRows() {
 			r.rows[at] = row
 			continue
 		}
-		// No row to replace: put it after the app's other variables, or
-		// after the last row that creates something.
-		last, lastEnv := -1, -1
+		// No row to replace: put it after the last row of its kind (the
+		// app's other variables, the file's command), or after the last
+		// row that creates something.
+		last, lastSame := -1, -1
+		same := strings.SplitN(code, ".", 2)[0] + "."
 		for i := range r.rows {
-			if strings.HasPrefix(r.rows[i].Code, "env.") {
-				lastEnv = i
+			if strings.HasPrefix(r.rows[i].Code, same) {
+				lastSame = i
 			}
 			if rowCreates(r.rows[i], "") != "-" {
 				last = i
 			}
 		}
-		if lastEnv >= 0 && strings.HasPrefix(code, "env.") {
-			last = lastEnv
+		if lastSame >= 0 {
+			last = lastSame
 		}
 		r.rows = append(r.rows[:last+1], append([]api.ImportRow{row}, r.rows[last+1:]...)...)
 	}
@@ -1063,10 +1069,11 @@ func (r *importRun) copyCtx() copyCtx {
 	return copyCtx{kind: r.chosen.Kind, name: r.chosen.Name, plan: r.pv.Plan.Name, fullToken: r.fullToken()}
 }
 
-// fullToken reports a token for the whole organization with Configure.
+// fullToken reports a login that no other token would do better than: a
+// token for the whole organization with Configure, or no token at all.
 func (r *importRun) fullToken() bool {
 	t := r.who.Token
-	return t != nil && !t.AppScoped() && t.Can(api.PermConfigure)
+	return t == nil || (!t.AppScoped() && t.Can(api.PermConfigure))
 }
 
 // show prints the table (or nothing yet, with --json) and the offer.

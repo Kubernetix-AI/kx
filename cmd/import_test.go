@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -864,6 +865,40 @@ func TestImport_CannotSaveWithoutConfigure(t *testing.T) {
 	}
 	if out := h.out.String(); !strings.Contains(out, "not saved: this token can't save secrets") || strings.Contains(out, "Kubernetix didn't let") {
 		t.Errorf("table:\n%s", out)
+	}
+}
+
+// --set command and --set args each change their own row: a row about
+// that one is replaced, the row about both stays, and one with no row of
+// its own goes after the file's command rows.
+func TestImport_ApplyToRows_CommandAndArgs(t *testing.T) {
+	r := &importRun{
+		sets: map[string]string{"command": "node server.js", "args": "--port 8080"},
+		rows: []api.ImportRow{
+			{Code: "name.imported", Label: "imported", Params: map[string]any{"used": "web"}},
+			{Code: "command.imported", Label: "imported", Line: 9},
+			{Code: "command.too_long", Label: "needs_input", Line: 11, Params: map[string]any{"field": "args", "input": "args"}},
+			{Code: "address.default", Label: "imported"},
+			{Code: "object.service", Label: "not_used"},
+		},
+	}
+	r.applyToRows()
+	var got []string
+	for _, row := range r.rows {
+		got = append(got, fmt.Sprintf("%s %s %s %d", row.Code, row.Label, rowCreates(row, "web"), row.Line))
+	}
+	want := []string{"name.imported imported app web 0", "command.imported imported command 9", "command.set changed args 11",
+		"command.set changed command 0", "address.default imported address 0", "object.service not_used - 0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, row := range r.rows {
+		if b, _ := json.Marshal(row); strings.Contains(string(b), "server.js") || strings.Contains(string(b), "8080") {
+			t.Errorf("a row holds a value: %s", b)
+		}
+		if _, has := row.Params["input"]; has && row.Code == "command.set" {
+			t.Errorf("a row kx changed still asks for input: %v", row.Params)
+		}
 	}
 }
 

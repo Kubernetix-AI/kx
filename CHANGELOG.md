@@ -32,7 +32,10 @@
   longer "needs input", and what `--leave-empty` names is shown as left empty. Rows never hold
   a value from `--set env.NAME` or a secret. When the token can't save secrets, the file's
   Secret objects say "not saved" instead of "saved when you deploy", and the fix names every
-  secret to leave empty, so the suggested command works as it is. A token that already has
+  secret to leave empty, so the suggested command works as it is. In `--json`, a row kx
+  changed has one of kx's own codes, which the server never sends: `name.set`, `image.set`,
+  `port.set`, `size.set`, `replicas.set`, `command.set`, `env.set`, `secret.from_flag`,
+  `secret.left_empty`, `input.left_empty` and `object.secret_env_not_saved`. A token that already has
   Configure for the whole organization is no longer told to use one: kx says Kubernetix
   didn't let this token save secrets (in the table too), and how to finish in the browser or
   the dashboard.
