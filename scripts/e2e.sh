@@ -178,10 +178,34 @@ show() {
   return 0
 }
 
+# again RUNNER STEP ARG...: run kx with RUNNER, and again when Kubernetix
+# answered "too many requests" (kx exits 5 and says so): a token may send
+# 100 requests a minute, and a run's commands, one straight after another,
+# can use them up. Kubernetix refuses such a request before doing anything,
+# and kx waits out the limit by itself while a deploy goes live, so the
+# command has changed nothing that running it again doesn't do the same
+# way. It waits KX_E2E_RATE_SECONDS (20) and tries KX_E2E_RATE_TRIES (3)
+# times in all; each wait is a WARN line.
+again() {
+  local runner="$1" try=1 tries="${KX_E2E_RATE_TRIES:-3}" wait="${KX_E2E_RATE_SECONDS:-20}"
+  shift
+  while :; do
+    "$runner" "$@"
+    if [ "$RC" -ne 5 ] || ! contains "$OUT$ERR" "too many requests" || [ "$try" -ge "$tries" ]; then
+      return 0
+    fi
+    try=$((try + 1))
+    warn "$1" "Kubernetix answered \"too many requests\"; waiting ${wait}s, then running kx ${2:-} again (try $try of $tries)"
+    sleep "$wait"
+  done
+}
+
 # kx_ci STEP ARG...: run the kx under test in the folder $HERE as "any
 # other CI" would, without a terminal. Sets RC, OUT (standard output) and
 # ERR (standard error).
-kx_ci() {
+kx_ci() { again kx_ci_once "$@"; }
+
+kx_ci_once() {
   local step="$1"
   shift
   (cd "$HERE" && exec env -u GITHUB_ACTIONS -u GITLAB_CI -u BITBUCKET_BUILD_NUMBER CI=true \
@@ -232,7 +256,9 @@ sys.exit(os.waitstatus_to_exitcode(status))
 # kx_tty STEP ARG...: run the kx under test in the folder $HERE outside CI,
 # on a pseudo-terminal, answering "y" to kx's offer to write a Dockerfile.
 # Sets RC and OUT (everything kx printed, without colours).
-kx_tty() {
+kx_tty() { again kx_tty_once "$@"; }
+
+kx_tty_once() {
   local step="$1"
   shift
   (cd "$HERE" && exec env -u GITHUB_ACTIONS -u GITLAB_CI -u BITBUCKET_BUILD_NUMBER -u CI TERM=dumb NO_COLOR=1 \

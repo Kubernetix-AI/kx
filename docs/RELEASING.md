@@ -192,6 +192,11 @@ when a run stopped half-way.
   so, when too few are left; at the end it prints the deploys it made and how many are left.
 - **Forks and Dependabot.** Pull requests from forks and from Dependabot skip the e2e job:
   neither gets Actions secrets. The next release checks what they changed.
+- **Too many requests.** A token may send 100 requests a minute, and a run's commands, one
+  straight after another, can use them up. When kx stops with "too many requests" (exit 5),
+  the run prints a `WARN` line, waits 20 seconds and runs that command again, up to 3 times
+  in all (`KX_E2E_RATE_SECONDS`, `KX_E2E_RATE_TRIES`). Kubernetix refuses such a request
+  before doing anything, so nothing is done twice.
 - **When it fails**, the FAIL line says which check and why. If Kubernetix itself was down,
   re-run the failed jobs once it's back. If kx is wrong, fix it on `main`. In a release, a
   failed e2e stops the release before anything is built: re-run the failed jobs, or tag the

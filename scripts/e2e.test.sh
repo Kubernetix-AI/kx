@@ -127,6 +127,21 @@ new_version() {
   echo "✓ Live      v$v" >&2
 }
 
+# FAKE_LIMITED=COMMAND:N: the first N runs of kx COMMAND are refused with
+# "too many requests", before anything changes.
+if [ -n "${FAKE_LIMITED:-}" ] && [ "$cmd" = "${FAKE_LIMITED%%:*}" ] && ! $help; then
+  seen="$(read_state limited 0)"
+  if [ "$seen" -lt "${FAKE_LIMITED##*:}" ]; then
+    echo $((seen + 1)) >"$S/limited"
+    if $json; then
+      echo '{"error":{"code":"rate_limited","message":"Kubernetix is getting too many requests from e2e-gi42 right now.","fix":"Wait a minute, then try again."}}' >&2
+    else
+      printf '%s\n' "Kubernetix is getting too many requests from e2e-gi42 right now." "Wait a minute, then try again." >&2
+    fi
+    exit 5
+  fi
+fi
+
 unknown() {
   echo "kx has no command called \"$1\"." >&2
   if [ "$1" = deplyo ]; then echo "Did you mean: kx deploy" >&2; else echo "See every command: kx --help" >&2; fi
@@ -362,6 +377,22 @@ e2e() {
 }
 rc_of() { cat "$TMP/$1.rc"; }
 state_of() { cat "$TMP/$1.state/$2" 2>/dev/null; }
+
+echo "# too many requests: the command is run again after a wait"
+e2e run limited FAKE_LIMITED=rollback:2 KX_E2E_RATE_SECONDS=0
+expect_eq "limited twice: the run passes" 0 "$(rc_of limited)"
+expect_in "limited twice: rollback passes on the third try" "PASS rollback:" "$TMP/limited.out"
+expect_eq "limited twice: two waits are warned about" 2 "$(grep -c '^WARN rollback: Kubernetix answered "too many requests"; waiting 0s, then running kx rollback again' "$TMP/limited.out")"
+expect_eq "limited twice: kx rollback ran three times" 3 "$(grep -c '^rollback ' "$TMP/limited.calls")"
+expect_eq "limited twice: still 5 deploys" 5 "$(state_of limited used)"
+expect_not_in "limited twice: nothing fails" "FAIL " "$TMP/limited.out"
+e2e run limited-out FAKE_LIMITED=rollback:9 KX_E2E_RATE_SECONDS=0
+expect_eq "limited every time: the run fails" 1 "$(rc_of limited-out)"
+expect_in "limited every time: rollback fails with kx's words" "FAIL rollback: kx rollback --yes exited 5: Kubernetix is getting too many requests from e2e-gi42 right now." "$TMP/limited-out.out"
+expect_eq "limited every time: kx rollback ran 3 times, no more" 3 "$(grep -c '^rollback ' "$TMP/limited-out.calls")"
+e2e run limited-env FAKE_LIMITED=env:1 KX_E2E_RATE_SECONDS=0 KX_E2E_RATE_TRIES=1
+expect_eq "one try: the run fails at the first refusal" 1 "$(rc_of limited-env)"
+expect_not_in "one try: no wait" "WARN env-set: Kubernetix answered" "$TMP/limited-env.out"
 
 echo "# kx 1.2: every check runs and passes"
 e2e run full
