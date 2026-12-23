@@ -22,6 +22,7 @@ More commands:
   import      Create an app from a Kubernetes file
   env         See and change the app's environment variables
   scale       Set how many replicas the app runs, then deploy it
+  mcp         Let an AI agent manage your apps (an MCP server)
   link        Choose the app this folder deploys to
   login       Connect this computer to Kubernetix
   logout      Revoke this computer's token and forget it

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 1.3.0
+## 1.4.0
 
 ### Import a Kubernetes file
 
@@ -28,6 +28,43 @@
   the organization, or needs a newer kx. A token for one app can show a file but not create an
   app (exit 3 with `--yes`).
 - kx now depends on `gopkg.in/yaml.v3`, to read the file's secrets.
+
+## 1.3.0 (2026-12-21)
+
+### AI agents: kx mcp
+
+- `kx mcp` is an MCP (Model Context Protocol) server on standard input and output, so an AI
+  agent (Claude Code, Cursor, VS Code, Claude Desktop) can manage your apps with your kx login:
+  `claude mcp add kubernetix -- kx mcp`. Nine tools: `list_apps`, `get_app`, `app_status`,
+  `get_logs` and `usage` read; `create_app` makes a new app from an image and starts its first
+  deploy; `deploy`, `rollback` and `set_env` change an app. The four that make or change one
+  say so to the agent so it can ask first. None deletes anything.
+- `create_app` takes a name, an image and an optional port (8080 by default, as `kx deploy`
+  gives an image app), and nothing else: the plan's defaults apply. It needs your kx login or
+  a token for every app with Deploy, sends the create once, and never creates a second app: a
+  failed first deploy says `"app_created": true` with the app's id. A taken name points to
+  `deploy`; the plan's app limit is an error with `limit_name: max_apps`.
+- Tools name the app by its id every time; `KX_APP` and `.kx.json` never choose one. The login
+  is resolved as for every command, again for each tool call; kx mcp never logs in by itself,
+  and without a login each tool says to run `kx login`.
+- Errors reach the agent as tool results with kx's code, sentence and fix, the token's prefix
+  and name, and `retry_after_seconds` on a rate limit. `set_env` says `"saved": true` when the
+  change was saved but the deploy after it failed. `app_status` still answers when the
+  deployments or replicas can't be read, and says which in `warnings`. A rollback is sent once,
+  as with `kx rollback`, and refused while a deploy is in progress. Arguments that don't fit a
+  tool are a tool result too (`invalid_arguments`), as MCP 2025-11-25 asks, in every version.
+- The README shows how to let Claude Code run the five read tools without asking, while it
+  still asks before each `create_app`, `deploy`, `rollback` and `set_env`.
+- Standard output carries only the protocol. Nothing kx mcp writes holds a whole token (the
+  app's log lines included) or a variable's value.
+- Speaks MCP 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A 2026-07-28 client's
+  `server/discover` probe gets "method not found", and the client falls back to `initialize`.
+
+### Security
+
+- Built with Go 1.27.5, which includes four standard-library security fixes (GO-2026-7052,
+  GO-2026-7051, GO-2026-7049, GO-2026-7038). Earlier releases were built with Go 1.27.4; we
+  recommend upgrading.
 
 ## 1.2.0
 
