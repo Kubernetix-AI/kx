@@ -360,8 +360,14 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 			return answer{}, &NetworkError{Err: unwrapURLError(err)}
 		}
 
-		if retryable(resp.StatusCode) && idempotent && attempt < c.MaxRetries {
-			wait := backoff(attempt, parseRetryAfter(resp.Header.Get("Retry-After")))
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
+		// Too many requests: Kubernetix refused this one before doing
+		// anything, so any request can be sent again once the wait it
+		// asks for is over. A longer wait than kx's longest (a limit per
+		// hour, or per day) is the caller's to report or to wait out.
+		tooMany := resp.StatusCode == http.StatusTooManyRequests && retryAfter <= maxRetryAfter
+		if (tooMany || retryable(resp.StatusCode) && idempotent) && attempt < c.MaxRetries {
+			wait := backoff(attempt, retryAfter)
 			drain(resp)
 			if serr := c.Sleep(ctx, wait); serr != nil {
 				return answer{}, serr

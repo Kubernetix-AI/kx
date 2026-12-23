@@ -64,7 +64,8 @@ leaves open, and where it differs from the plan.
    screen stays the deploy path.
 10. **Each run** makes a new `import_id` (UUID v4) and `check_key` (32 random bytes); each
     preview request has its own idempotency key, kept across its retries (503 `import_busy` is
-    retried; 429 is not).
+    retried, and so is 429 when Kubernetix asks for a wait of 10 seconds or less, as for
+    every request).
 
 ## Differences from the plan
 
