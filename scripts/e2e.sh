@@ -270,8 +270,19 @@ kx_tty_once() {
   show "$step"
 }
 
-has_command() { "$KX" "$1" --help 2>/dev/null | grep -q "^  kx $1\( \|$\)"; }
-has_deploy_flag() { "$KX" deploy --help 2>/dev/null | grep -qE -- "^ +--$1 "; }
+# kx's help is read whole before it is searched: under pipefail, a grep -q
+# that stops at its first match can end kx with SIGPIPE, and the pipeline
+# then fails although the match was found.
+has_command() {
+  local help
+  help="$("$KX" "$1" --help 2>/dev/null)"
+  grep -q "^  kx $1\( \|$\)" <<<"$help"
+}
+has_deploy_flag() {
+  local help
+  help="$("$KX" deploy --help 2>/dev/null)"
+  grep -qE -- "^ +--$1 " <<<"$help"
+}
 
 # feature STEP WHAT PRESENT [SINCE]: whether to check a feature kx SINCE
 # (default: kx 1.2) added. When the kx under test lacks it, prints SKIP
