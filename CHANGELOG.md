@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 1.4.0
+## 1.4.0 (2026-12-23)
 
 ### Import a Kubernetes file
 
