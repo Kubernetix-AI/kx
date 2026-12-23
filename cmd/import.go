@@ -452,11 +452,18 @@ func (r *importRun) handshake(ctx context.Context) error {
 // importTooOld reports whether this kx (mine) is older than min, the oldest
 // kx the importer takes, comparing versions as numbers. A min that isn't a
 // version, or a kx without one (a build without a version, "dev"), skips
-// the check: the server decides.
+// the check: the server decides. So does a kx built from a commit that has
+// no tag, which Go stamps with a version just after the last tag
+// (1.3.1-0.20261223005647-00bad4a9c2a2): it is newer than that release by
+// an unknown amount, and it is how every pull request's kx is built.
 func importTooOld(mine, min string) bool {
 	m, n := version.Parse(mine), version.Parse(min)
-	return m != "" && n != "" && version.Compare(m, n) < 0
+	return m != "" && n != "" && !untaggedBuildRe.MatchString(m) && version.Compare(m, n) < 0
 }
+
+// untaggedBuildRe matches the end of the version Go gives a build from a
+// commit without a tag: a 14-digit time and 12 hex digits of the commit.
+var untaggedBuildRe = regexp.MustCompile(`(^|[-.])[0-9]{14}-[0-9a-f]{12}$`)
 
 // readFile reads the file (or standard input) up to the importer's limit
 // and checks it as the dashboard does: nothing that isn't UTF-8 text

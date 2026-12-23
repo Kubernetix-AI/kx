@@ -39,6 +39,8 @@
   Configure for the whole organization is no longer told to use one: kx says Kubernetix
   didn't let this token save secrets (in the table too), and how to finish in the browser or
   the dashboard.
+- A kx built from a commit without a release tag (every pull request's build) skips the
+  "this kx is too old to import files" check, as a build without a version does.
 - kx now depends on `gopkg.in/yaml.v3`, to read the file's secrets.
 
 ### Building

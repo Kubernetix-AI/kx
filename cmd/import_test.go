@@ -309,6 +309,13 @@ func TestImportMinVersion_ComparesNumerically(t *testing.T) {
 		{"1.3.0-rc.1", "1.3.0", true},
 		{"v1.3.0", "1.3.0", false},
 		{"1.2.9", "1.3.0", true},
+		// A build from a commit without a tag skips the check.
+		{"1.3.1-0.20261223005647-00bad4a9c2a2", "1.4.0", false},
+		{"0.0.0-20261223005647-00bad4a9c2a2", "1.4.0", false},
+		{"1.4.0-rc.1.0.20261223005647-00bad4a9c2a2", "1.4.0", false},
+		// A pre-release that only looks a little like one doesn't.
+		{"1.3.1-0.20261223005647", "1.4.0", true},
+		{"1.3.1-rc.20261223005647", "1.4.0", true},
 	} {
 		if got := importTooOld(tc.kx, tc.min); got != tc.tooOld {
 			t.Errorf("importTooOld(%q, %q) = %v, want %v", tc.kx, tc.min, got, tc.tooOld)
