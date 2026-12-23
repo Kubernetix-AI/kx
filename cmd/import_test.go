@@ -1026,7 +1026,9 @@ func TestImport_Tokens(t *testing.T) {
 		}
 		h.env["DB_URL"] = canaryFlag
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--secret", "DB_URL"), 2)
-		if !strings.HasSuffix(h.err.String(), "Kubernetix didn't let this token save secrets.\nAdd DB_URL in the dashboard first, or deploy without it (--leave-empty DB_URL) and add it there after.\n") {
+		// --secret for one of them: the fix still names every secret the
+		// token can't save, so the suggested command works as it is.
+		if !strings.HasSuffix(h.err.String(), want) {
 			t.Errorf("stderr = %q", h.err.String())
 		}
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--leave-empty", "STRIPE_KEY", "--leave-empty", "DB_URL"), 0)
@@ -1039,6 +1041,12 @@ func TestImport_Tokens(t *testing.T) {
 		im.mode = needsAdmin
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--leave-empty", "DB_URL"), 2)
 		want := "Only an admin can save secrets.\nAsk an admin to add STRIPE_KEY, or deploy without it (--leave-empty STRIPE_KEY).\n"
+		if !strings.HasSuffix(h.err.String(), want) {
+			t.Errorf("stderr = %q", h.err.String())
+		}
+		h.env["DB_URL"] = canaryFlag
+		h.expect(h.run("import", "k8s.yaml", "--yes", "--secret", "DB_URL"), 2)
+		want = "Only an admin can save secrets.\nAsk an admin to add STRIPE_KEY and DB_URL, or deploy without them (--leave-empty STRIPE_KEY --leave-empty DB_URL).\n"
 		if !strings.HasSuffix(h.err.String(), want) {
 			t.Errorf("stderr = %q", h.err.String())
 		}
