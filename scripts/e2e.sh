@@ -25,9 +25,18 @@
 # Every check prints one line, "PASS name: what happened", "FAIL name: ..." or
 # "SKIP name: why". kx 1.2 added kx env, kx scale, version tags, --repository
 # and writing a Dockerfile: a kx older than 1.2 skips those checks (a notice
-# on GitHub), and a kx 1.2 or newer that lacks one fails. Once a check that
-# changes the app fails, the later changes are skipped. The run exits 1 when
-# any check failed. A token that expires within 14 days is a warning.
+# on GitHub), and a kx 1.2 or newer that lacks one fails. kx 1.4 added
+# kx import, the same way. Once a check that changes the app fails, the later
+# changes are skipped. The run exits 1 when any check failed. A token that
+# expires within 14 days is a warning.
+#
+# kx import creates nothing here: the token can only deploy the e2e app, so
+# the checks read a small file (--dry-run, --json), stop on the input it
+# needs, and see --yes refused before anything is created. They need
+# Kubernetix to import files for the token's organization (YAML_IMPORT, with
+# e2e-gi42 on YAML_IMPORT_ORGS until it is on for everyone). Kubernetix keeps
+# a copy of each file with secret and environment values removed; the file's
+# values are random canaries, which kx must never print.
 #
 # kx runs as in "any other CI" (CI=true, GITHUB_ACTIONS unset): on GitHub
 # Actions kx skips pull request runs on purpose, and gives every deploy of a
@@ -39,6 +48,7 @@ set -uo pipefail
 E2E_VAR=KX_E2E_VAR
 SECRET=s3cr3t
 FEATURES_SINCE=1.2
+IMPORT_SINCE=1.4
 WARN_DAYS=14
 PROMPT="Create one now?"
 
@@ -237,14 +247,16 @@ kx_tty() {
 has_command() { "$KX" "$1" --help 2>/dev/null | grep -q "^  kx $1\( \|$\)"; }
 has_deploy_flag() { "$KX" deploy --help 2>/dev/null | grep -qE -- "^ +--$1 "; }
 
-# feature STEP WHAT PRESENT: whether to check a kx 1.2 feature. When the kx
-# under test lacks it, prints SKIP (older than 1.2) or FAIL (1.2 or newer).
+# feature STEP WHAT PRESENT [SINCE]: whether to check a feature kx SINCE
+# (default: kx 1.2) added. When the kx under test lacks it, prints SKIP
+# (older than SINCE) or FAIL (SINCE or newer).
 feature() {
   [ "$3" = yes ] && return 0
-  if version_at_least "$KX_VERSION" "$FEATURES_SINCE"; then
-    fail "$1" "kx $KX_VERSION has no $2, which kx $FEATURES_SINCE added"
+  local since="${4:-$FEATURES_SINCE}"
+  if version_at_least "$KX_VERSION" "$since"; then
+    fail "$1" "kx $KX_VERSION has no $2, which kx $since added"
   else
-    skip "$1" "kx $KX_VERSION has no $2 (kx $FEATURES_SINCE added it), so this check is skipped"
+    skip "$1" "kx $KX_VERSION has no $2 (kx $since added it), so this check is skipped"
   fi
   return 1
 }
@@ -324,9 +336,10 @@ setup() {
   BUILD_MARK="$MARK build"
   GEN_MARK="$MARK generated"
   KX_VERSION=unknown
-  HAS_ENV=no HAS_SCALE=no HAS_TAG=no HAS_REPOSITORY=no
+  HAS_ENV=no HAS_SCALE=no HAS_TAG=no HAS_REPOSITORY=no HAS_IMPORT=no
   has_command env && HAS_ENV=yes
   has_command scale && HAS_SCALE=yes
+  has_command import && HAS_IMPORT=yes
   has_deploy_flag tag && HAS_TAG=yes
   has_deploy_flag repository && HAS_REPOSITORY=yes
 }
@@ -338,7 +351,7 @@ check_version() {
     fail version "kx version --json exited $RC without a version"
     return 1
   fi
-  pass version "kx $KX_VERSION ($(json '.commit // "unknown commit"')): kx env $HAS_ENV, kx scale $HAS_SCALE, version tags $HAS_TAG, --repository $HAS_REPOSITORY"
+  pass version "kx $KX_VERSION ($(json '.commit // "unknown commit"')): kx env $HAS_ENV, kx scale $HAS_SCALE, version tags $HAS_TAG, --repository $HAS_REPOSITORY, kx import $HAS_IMPORT"
 }
 
 check_token() {
@@ -708,6 +721,83 @@ check_logs() {
   fail logs "kx logs exited 0 but never showed the request this run sent to /$path"
 }
 
+# import_file NAME CANARY: a Kubernetes file for kx import: a Deployment
+# NAME with a plain variable, a secret from a Secret in the file (in data and
+# in stringData) and one from a Secret that isn't (an input it needs). Every
+# value is CANARY with a suffix.
+import_file() {
+  local name="$1" canary="$2"
+  printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: %s\nspec:\n  replicas: 1\n' "$name"
+  printf '  selector:\n    matchLabels:\n      app: %s\n  template:\n    metadata:\n      labels:\n        app: %s\n' "$name" "$name"
+  printf '    spec:\n      containers:\n        - name: web\n          image: %s\n          ports:\n            - containerPort: 8080\n' "$BASE_IMAGE"
+  printf '          env:\n            - name: LOG_LEVEL\n              value: %s-env\n' "$canary"
+  printf '            - name: API_KEY\n              valueFrom:\n                secretKeyRef:\n                  name: %s-keys\n                  key: api-key\n' "$name"
+  printf '            - name: SIGNING_KEY\n              valueFrom:\n                secretKeyRef:\n                  name: %s-keys\n                  key: signing-key\n' "$name"
+  printf '            - name: DB_URL\n              valueFrom:\n                secretKeyRef:\n                  name: %s-db\n                  key: url\n' "$name"
+  printf -- '---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: %s-keys\n' "$name"
+  printf 'data:\n  api-key: %s\nstringData:\n  signing-key: %s-string\n' "$(printf '%s-data' "$canary" | base64 | tr -d '\n')" "$canary"
+}
+
+# check_import: kx import with the e2e token, which can only deploy the e2e
+# app: it reads a file and says what it would create, never printing a value
+# from it, and creates nothing.
+check_import() {
+  feature import "kx import" "$HAS_IMPORT" "$IMPORT_SINCE" || return
+  HERE="$WORK/import"
+  if ! mkdir -p "$HERE"; then
+    fail import "can't create $HERE"
+    return
+  fi
+  local name canary rows
+  name="kx-e2e-import-${RUN//./-}"
+  canary="kxcanary-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  import_file "$name" "$canary" >"$HERE/k8s.yaml"
+
+  kx_ci import-dry-run import k8s.yaml --dry-run
+  if contains "$OUT$ERR" "$canary"; then
+    fail import-dry-run "kx import --dry-run printed a value from the file"
+  elif [ "$RC" -eq 4 ]; then
+    fail import-dry-run "kx import --dry-run exited 4: $(first_line "$ERR") Kubernetix must import files for ${ORG:-the organization} (YAML_IMPORT, and the organization on YAML_IMPORT_ORGS)"
+    return
+  elif [ "$RC" -ne 0 ] || ! contains "$OUT" "WHAT WE CREATE" || ! contains "$OUT" "app $name"; then
+    fail import-dry-run "kx import --dry-run exited $RC; want 0 and a table that creates app $name: $(first_line "$ERR")"
+  elif ! contains "$ERR" "We keep a copy of this file"; then
+    fail import-dry-run "kx import --dry-run didn't say that Kubernetix keeps a copy of the file"
+  else
+    rows="$(printf '%s\n' "$OUT" | sed -n '2,$p' | grep -c .)"
+    pass import-dry-run "kx import --dry-run showed $rows rows for app $name, without a value from the file"
+  fi
+
+  kx_ci import-json import k8s.yaml --dry-run --json
+  if contains "$OUT$ERR" "$canary"; then
+    fail import-json "kx import --dry-run --json printed a value from the file"
+  elif [ "$RC" -ne 0 ] || ! jq -e --arg n "$name" '(.import_id | type) == "string" and (.file.bytes > 0) and
+      any(.apps[]; .name == $n and .chosen) and (.rows | length) > 0 and (.rows | all(has("label") and has("code") and has("line"))) and
+      any(.inputs_needed[]; .key == "secret.DB_URL") and (.offer | type) == "object" and .created == null and .dry_run == true' <<<"$OUT" >/dev/null 2>&1; then
+    fail import-json "kx import --dry-run --json exited $RC; want import_id, file, apps (with $name chosen), rows, inputs_needed (secret.DB_URL), offer, created null and dry_run true"
+  else
+    pass import-json "kx import --dry-run --json has import_id, file, apps, rows, inputs_needed, offer, created and dry_run"
+  fi
+
+  kx_ci import-input import k8s.yaml --json
+  if contains "$OUT$ERR" "$canary"; then
+    fail import-input "kx import in CI printed a value from the file"
+  elif [ "$RC" -ne 2 ] || [ "$(json .error.code)" != import_input_needed ]; then
+    fail import-input "kx import in CI with an input missing exited $RC ($(json '.error.code // "no code"')); want 2 and import_input_needed"
+  else
+    pass import-input "kx import in CI exits 2 (import_input_needed) for the input it needs, without a value from the file"
+  fi
+
+  kx_ci import-yes import k8s.yaml --yes --json
+  if contains "$OUT$ERR" "$canary"; then
+    fail import-yes "kx import --yes printed a value from the file"
+  elif [ "$RC" -ne 3 ] || [ "$(json .error.code)" != token_not_allowed ]; then
+    fail import-yes "kx import --yes with a token for one app exited $RC ($(json '.error.code // "no code"')); want 3 and token_not_allowed, before creating anything"
+  else
+    pass import-yes "kx import --yes exits 3 (token_not_allowed): a token for one app can't create apps"
+  fi
+}
+
 finish() {
   local deploys="deploys: $DEPLOYS this run${LEFT_TODAY:+, $LEFT_TODAY left today in ${ORG:-the organization}}"
   printf '\ne2e: %d passed, %d failed, %d skipped; %s\n' "$PASSED" "$FAILED" "$SKIPPED" "$deploys"
@@ -730,6 +820,7 @@ run() {
     check_secret
     check_quota
     check_no_dockerfile_in_ci
+    check_import
     check_generate
     check_deploy_image
     check_deploy

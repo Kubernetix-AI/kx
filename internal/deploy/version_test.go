@@ -13,34 +13,8 @@ import (
 	"github.com/kubernetix-ai/kx/internal/ci"
 )
 
-func TestVersionOf(t *testing.T) {
-	tests := []struct{ tag, want string }{
-		{"v1.2.3", "1.2.3"},
-		{"1.2.3", "1.2.3"},
-		{"v0.0.11", "0.0.11"},
-		{"v1.0.0-rc.1", "1.0.0-rc.1"},
-		{"2.0.0-beta-2.x", "2.0.0-beta-2.x"},
-		{"v10.20.30", "10.20.30"},
-		{"V1.2.3", ""},                            // only a lowercase v
-		{"v1.2", ""},                              // three numbers
-		{"1.2.3.4", ""},                           // three numbers
-		{"v01.2.3", ""},                           // no leading zeros
-		{"1.2.3-rc.01", ""},                       // nor in a numeric pre-release part
-		{"1.2.3+build.5", ""},                     // a registry tag can't hold +
-		{"1.2.3-", ""},                            // an empty pre-release
-		{"1.2.3-rc..1", ""},                       // an empty pre-release part
-		{"release-1.2.3", ""},                     // not a version
-		{"v1.2.3\n", ""},                          // nothing around it
-		{"latest", ""},                            // not a version
-		{"1.2.3-" + strings.Repeat("a", 130), ""}, // longer than a registry tag
-	}
-	for _, tt := range tests {
-		if got := versionOf(tt.tag); got != tt.want {
-			t.Errorf("versionOf(%q) = %q, want %q", tt.tag, got, tt.want)
-		}
-	}
-}
-
+// The version pattern and order themselves are tested in internal/version
+// (TestParse, TestCompare); this is how a build picks among its tags.
 func TestHighestVersion(t *testing.T) {
 	tests := []struct {
 		tags []string

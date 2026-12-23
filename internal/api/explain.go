@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,27 @@ var allCodes = []string{
 	"crash_loop", "oom_killed", "image_pull_failed", "container_config_error", "container_create_error", "image_check_error",
 	"image_not_allowed", "image_access_denied", "image_credential_rejected", "image_platform_unsupported", "invalid_image_name", "login_in_ci", "insecure_api_url",
 	"bad_project_file", "bad_settings_file", "network", "server_error", "timeout", "interrupted", "unexpected",
+	"import_not_available", "import_input_needed", "import_choose_app", "import_unreadable", "import_nothing_to_import",
+}
+
+// installCommand installs the newest kx over this one.
+var installCommand = func() string {
+	if runtime.GOOS == "windows" {
+		return "irm https://platform.kubernetix.ai/install.ps1 | iex"
+	}
+	return "curl -fsSL https://platform.kubernetix.ai/install.sh | sh"
+}()
+
+// appTokenCreate explains an app's token asked to create an app: only a
+// token for the whole organization can, and a preview needs none of that.
+func appTokenCreate(e *kxerr.AppTokenCreate) Problem {
+	app := orgOr(e.TokenApp, "one app")
+	if e.Source == kxerr.SourceEnv {
+		return Problem{"token_not_allowed", "The token in the KX_TOKEN secret can only deploy " + app + ", so it can't create apps.",
+			"Create an API token for the whole organization with Deploy (Settings → API tokens) and replace the KX_TOKEN secret.", ExitAuth}
+	}
+	return Problem{"token_not_allowed", "This token can only deploy " + app + ", so it can't create apps.",
+		"Log in with a token for the whole organization: " + strings.TrimPrefix(loginFix(e.Org), "Run: "), ExitAuth}
 }
 
 // digestRe matches an image digest.
@@ -116,6 +138,8 @@ func Explain(err error) Problem {
 		dockCtx   *kxerr.DockerContextUnknown
 		taken     *kxerr.TagTaken
 		unchecked *kxerr.TagCheckFailed
+		noImport  *kxerr.ImportNotAvailable
+		appCreate *kxerr.AppTokenCreate
 	)
 	switch {
 	case errors.As(err, &apiErr):
@@ -160,6 +184,16 @@ func Explain(err error) Problem {
 		return cannotPush()
 	case errors.As(err, &lacks):
 		return tokenLacks(lacks)
+	case errors.As(err, &appCreate):
+		return appTokenCreate(appCreate)
+	case errors.As(err, &noImport) && noImport.Open && noImport.Uploaded:
+		return Problem{"import_not_available", "Kubernetix read the file but didn't keep it for the dashboard, so it can't open there.", "Run kx import without --open, or paste the file into the dashboard: " + dashboardURL + "/apps/new", ExitNotFound}
+	case errors.As(err, &noImport) && noImport.Open:
+		return Problem{"import_not_available", "Kubernetix can't open an import in the dashboard yet, so nothing was uploaded.", "Run kx import without --open, or paste the file into the dashboard: " + dashboardURL + "/apps/new", ExitNotFound}
+	case errors.As(err, &noImport) && noImport.TooOld:
+		return Problem{"import_not_available", "This kx is too old to import files; Kubernetix needs kx " + noImport.MinVersion + " or later.", "Update kx: " + installCommand, ExitNotFound}
+	case errors.As(err, &noImport):
+		return Problem{"import_not_available", "Importing Kubernetes files isn't available for " + orgOr(noImport.Org, "your organization") + " yet.", "Create the app in the dashboard instead: " + dashboardURL + "/apps/new", ExitNotFound}
 	case errors.Is(err, kxerr.ErrDockerMissing):
 		return Problem{"docker_missing", "kx builds your app with Docker, and Docker isn't installed on this computer.", "Install Docker Desktop from docker.com and run kx deploy again.", ExitDocker}
 	case errors.Is(err, kxerr.ErrDockerStopped):
@@ -686,7 +720,7 @@ func tokenLacks(e *kxerr.TokenLacks) Problem {
 			fix = configureFix(e.Source, e.Org)
 		}
 	}
-	if len(e.Permissions) == 1 && e.Permissions[0] == PermDeploy && e.Command != "" && e.Command != "kx deploy" {
+	if len(e.Permissions) == 1 && e.Permissions[0] == PermDeploy && e.Command != "" && e.Command != "kx deploy" && e.Command != "kx import" {
 		// kx env and kx scale can save the change without deploying.
 		fix = "Add --no-deploy to save the change without deploying, or " + deployFix(e.Source, e.Org)
 	}

@@ -104,6 +104,10 @@ type fakeAPI struct {
 	// override, when it returns ok, answers a request (by bearer token)
 	// before the normal routes, e.g. with an error the auth layer sends.
 	override func(r *http.Request, tok string) (status int, body string, ok bool)
+
+	// importer, when set, sees every request first and answers the
+	// importer's routes (kx import; import_test.go).
+	importer *fakeImporter
 }
 
 type deployPost struct {
@@ -191,6 +195,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	appToken := who.Token != nil && who.Token.Scope == "app"
+	if f.importer != nil && f.importer.serve(w, r, who, path) {
+		return
+	}
 
 	switch {
 	case r.Method == "GET" && path == "/whoami":
@@ -329,6 +336,10 @@ type harness struct {
 	sleeps    int
 	sleepHook func(n int) error
 
+	// onStderr, when set, also sees each write to standard error, as it
+	// happens (to check what kx printed before a request).
+	onStderr func(s string)
+
 	docker   *fakeDocker
 	registry *fakeRegistry
 
@@ -368,10 +379,14 @@ func (h *harness) runCtx(ctx context.Context, args ...string) int {
 	h.t.Helper()
 	h.out.Reset()
 	h.err.Reset()
+	var stderr io.Writer = &h.err
+	if h.onStderr != nil {
+		stderr = io.MultiWriter(&h.err, writerFunc(h.onStderr))
+	}
 	app := &App{
 		Stdin:          h.stdinReader(),
 		Stdout:         &h.out,
-		Stderr:         &h.err,
+		Stderr:         stderr,
 		Getenv:         func(k string) string { return h.env[k] },
 		Dir:            h.dir,
 		Now:            func() time.Time { return h.now },
@@ -413,6 +428,14 @@ func (h *harness) runCtx(ctx context.Context, args ...string) int {
 		}
 	}
 	return code
+}
+
+// writerFunc is an io.Writer that hands each write to a function.
+type writerFunc func(s string)
+
+func (f writerFunc) Write(p []byte) (int, error) {
+	f(string(p))
+	return len(p), nil
 }
 
 func (h *harness) stdinReader() io.Reader {

@@ -197,6 +197,33 @@ func (e *InsecureURL) Error() string {
 	return "refusing API URL from " + e.Source + " (" + e.Reason + ")"
 }
 
+// ImportNotAvailable means kx import can't run against this Kubernetix:
+// importing is off for Org (or the server has no importer yet); with
+// TooOld, this kx is older than MinVersion, the oldest kx the importer
+// takes; with Open, the importer can't hand a file over to the dashboard
+// yet (kx import --open). Nothing was uploaded, unless Uploaded: then
+// Kubernetix read the file but kept nothing for the dashboard.
+type ImportNotAvailable struct {
+	Org        string
+	TooOld     bool
+	MinVersion string
+	Open       bool
+	Uploaded   bool
+}
+
+func (e *ImportNotAvailable) Error() string { return "importing is not available" }
+
+// AppTokenCreate means an app's token was asked to create an app (kx
+// import --yes): only a token for the whole organization can. TokenApp is
+// the token's app.
+type AppTokenCreate struct {
+	TokenApp string
+	Source   TokenSource
+	Org      string
+}
+
+func (e *AppTokenCreate) Error() string { return "an app's token can't create apps" }
+
 // Usage is a mistake in how kx was called. What and Fix are shown as-is.
 type Usage struct {
 	What, Fix string

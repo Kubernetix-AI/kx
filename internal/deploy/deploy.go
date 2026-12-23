@@ -150,6 +150,12 @@ type Options struct {
 	// nobody can answer (no terminal, or CI); kx then warns and goes on.
 	Ask     func(ctx context.Context, question, def string) (string, error)
 	Confirm func(ctx context.Context, question string) (bool, error)
+
+	// Create, with NewApp and Image, creates the app in place of kx's own
+	// POST /apps (kx import: the file's secrets, then the app as the file
+	// describes it, port included). It runs after every check, like the
+	// plain create, and the app it returns is deployed with Image.
+	Create func(ctx context.Context) (*api.App, error)
 }
 
 // Result is what a deploy did. After a failure Run still returns the
@@ -206,6 +212,8 @@ func (o *Options) prepare() error {
 		return fmt.Errorf("deploy: %q is not an app name", o.NewApp)
 	case o.Save != nil && (o.App == nil || o.Image != "" || o.Build != nil || o.VersionTag != "" || o.Repository != "" || o.Provenance != nil):
 		return errors.New("deploy: Save deploys an existing app as configured, and nothing else")
+	case o.Create != nil && (o.NewApp == "" || o.Image == ""):
+		return errors.New("deploy: Create makes a new app that deploys Image")
 	case o.Save == nil && o.Image == "" && (o.Build == nil || o.Builder == nil):
 		return errors.New("deploy: building needs Build and Builder")
 	case o.Save == nil && o.Image == "" && !tagRe.MatchString(o.Tag):
@@ -301,7 +309,15 @@ func (r *runner) deploy(ctx context.Context) (*Result, error) {
 	res.Image = image
 
 	if app == nil {
-		created, err := r.c.CreateApp(ctx, api.CreateAppRequest{Name: o.NewApp, SourceType: "image", ImageURL: image, Port: port})
+		var created *api.App
+		var err error
+		if o.Create != nil {
+			if created, err = o.Create(ctx); err == nil {
+				res.App = created.Name
+			}
+		} else {
+			created, err = r.c.CreateApp(ctx, api.CreateAppRequest{Name: o.NewApp, SourceType: "image", ImageURL: image, Port: port})
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -404,7 +420,10 @@ func (r *runner) check(ctx context.Context, app *api.App) (int, error) {
 	if o.Image != "" {
 		r.p.Step("Checked", "image "+o.Image, 0)
 		if app == nil {
-			r.p.Warn("kx can't see which port the image listens on, so %s will send traffic to port %d.", name, defaultPort)
+			// Create knows the app's port; kx deploy --image doesn't.
+			if o.Create == nil {
+				r.p.Warn("kx can't see which port the image listens on, so %s will send traffic to port %d.", name, defaultPort)
+			}
 			return defaultPort, nil
 		}
 		return app.Port, nil

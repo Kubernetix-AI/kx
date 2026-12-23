@@ -335,6 +335,69 @@ func TestRun_ImageSkipsBuild(t *testing.T) {
 	}
 }
 
+// Create (kx import) makes the app in place of POST /apps, after every
+// check, and the app it returns is deployed; kx says nothing about a port
+// it can't see, because the app has one.
+func TestRun_CreateHook(t *testing.T) {
+	e := newEnv(t)
+	o := e.options()
+	o.App, o.NewApp = nil, "billing-worker"
+	o.Image, o.Build, o.Tag, o.Builder = "registry.example.test/acme-corp/billing-worker@"+testDigest, nil, "", nil
+	var order []string
+	o.Create = func(ctx context.Context) (*api.App, error) {
+		order = append(order, fmt.Sprintf("create after %d requests", len(e.api.requests)))
+		return &api.App{ID: "imported-app-id", Name: "billing-worker", Port: 9000}, nil
+	}
+	res, err := e.run(o)
+	if err != nil {
+		t.Fatalf("Run() = %v\n%s", err, e.errOut.String())
+	}
+	if len(order) != 1 || order[0] == "create after 0 requests" {
+		t.Fatalf("Create ran %v (before the checks?)", order)
+	}
+	if len(e.api.reqs("POST", "/apps")) != len(e.api.reqs("POST", "/apps/imported-app-id/deployments")) {
+		t.Fatal("kx created the app itself as well")
+	}
+	if got := e.api.reqs("POST", "/apps/imported-app-id/deployments"); len(got) != 1 || got[0].Body["image_url"] != o.Image {
+		t.Fatalf("deployments = %v", got)
+	}
+	if !res.CreatedApp || res.App != "billing-worker" || res.AppID != "imported-app-id" {
+		t.Fatalf("result = %+v", res)
+	}
+	if !strings.Contains(e.errOut.String(), "✓ Created   app billing-worker\n") || strings.Contains(e.errOut.String(), "port") {
+		t.Fatalf("stderr:\n%s", e.errOut.String())
+	}
+
+	e = newEnv(t)
+	o = e.options()
+	o.App, o.NewApp = nil, "billing-worker"
+	o.Image, o.Build, o.Tag, o.Builder = "registry.example.test/acme-corp/billing-worker@"+testDigest, nil, "", nil
+	o.Create = func(context.Context) (*api.App, error) { return nil, errors.New("secret refused") }
+	if _, err := e.run(o); err == nil || err.Error() != "secret refused" {
+		t.Fatalf("Run() = %v", err)
+	}
+	if len(e.api.reqs("POST", "/apps")) != 0 {
+		t.Fatal("deployed after Create failed")
+	}
+
+	// Create needs a new app and an image.
+	for _, mutate := range []func(*Options){
+		func(o *Options) { o.NewApp, o.App = "", e.options().App },
+		func(o *Options) {
+			o.Image, o.Build, o.Tag, o.Builder = "", e.options().Build, "v1", e.options().Builder
+		},
+	} {
+		o := e.options()
+		o.App, o.NewApp = nil, "billing-worker"
+		o.Image, o.Build, o.Tag, o.Builder = "registry.example.test/acme-corp/billing-worker@"+testDigest, nil, "", nil
+		o.Create = func(context.Context) (*api.App, error) { t.Fatal("Create ran"); return nil, nil }
+		mutate(&o)
+		if _, err := e.run(o); err == nil {
+			t.Error("Run() accepted Create without a new app and an image")
+		}
+	}
+}
+
 func TestMasksRegistryCredential_BeforeDocker(t *testing.T) {
 	e := newEnv(t)
 	o := e.options()

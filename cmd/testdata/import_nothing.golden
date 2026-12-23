@@ -1,0 +1,10 @@
+LABEL          LINE  WHAT WE CREATE  WHY
+not supported  69    -               CronJob nightly: scheduled tasks aren't supported yet
+--- stderr ---
+We keep a copy of this file to improve import, with secret and environment variable values removed. We delete it after 90 days.
+Also in this file: a CronJob (nightly).
+On Business and Enterprise we personally migrate your services for you.
+  Book a call:          https://cal.example.test/kubernetix/migrate
+  Upgrade to Business:  https://platform.kubernetix.ai/plans?plan=business
+There's no app to create in this file: it has CronJob.
+An app comes from a Deployment (or a Pod, ReplicaSet or Argo Rollout): add one, then run kx import again.

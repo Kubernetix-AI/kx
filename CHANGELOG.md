@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+## 1.4.0 (2026-12-23)
+
+### Import a Kubernetes file
+
+- `kx import FILE` creates an app from a Kubernetes file (a Deployment, Pod, ReplicaSet or Argo
+  Rollout with its Service, ConfigMaps and Secrets; YAML or JSON; `-` reads standard input).
+  Kubernetix reads the file and kx shows a line for each part of it: imported, changed to fit
+  the plan, needs input, not used, not supported, or not imported. On a terminal kx asks for
+  what's missing and then asks before creating anything; it saves the file's secrets, creates
+  the app and deploys it, waiting as `kx deploy` does. `--dry-run` only shows it; `--json`
+  gives `import_id`, `file`, `apps`, `rows`, `inputs_needed`, `offer`, `created` and `dry_run`.
+- `--app NAME` picks one app when the file has several (on a terminal kx asks). `--set KEY=VALUE`
+  changes or fills in `name`, `image`, `port`, `size`, `replicas`, `command`, `args` or
+  `env.NAME`; `--secret NAME` saves a secret with the value of `$NAME`; `--leave-empty NAME`
+  creates the app without it. `--yes` creates and deploys without asking (needed in CI and with
+  `-`); `--open` finishes in the dashboard, once Kubernetix offers it.
+- kx never prints a secret's value or puts it in `--json`, a file or any request but the one
+  that saves the secret; it saves a secret from the file only when its keyed check matches
+  Kubernetix's reading. In GitHub Actions it masks each value first.
+- Every run says, before uploading, that Kubernetix keeps a copy of the file with secret and
+  environment variable values removed, and for how long.
+- New exit-2 codes `import_unreadable`, `import_nothing_to_import`, `import_choose_app` and
+  `import_input_needed`; exit 4 `import_not_available` when Kubernetix doesn't import files for
+  the organization, or needs a newer kx. A token for one app can show a file but not create an
+  app (exit 3 with `--yes`).
+- The table and `--json` rows show what kx will create with the run's flags, not only what the
+  file says: a `--set` value replaces its row ("you set it"), a secret from `--secret` is no
+  longer "needs input", and what `--leave-empty` names is shown as left empty. Rows never hold
+  a value from `--set env.NAME` or a secret. When the token can't save secrets, the file's
+  Secret objects say "not saved" instead of "saved when you deploy", and the fix names every
+  secret to leave empty, so the suggested command works as it is. In `--json`, a row kx
+  changed has one of kx's own codes, which the server never sends: `name.set`, `image.set`,
+  `port.set`, `size.set`, `replicas.set`, `command.set`, `env.set`, `secret.from_flag`,
+  `secret.left_empty`, `input.left_empty` and `object.secret_env_not_saved`. A token that already has
+  Configure for the whole organization is no longer told to use one: kx says Kubernetix
+  didn't let this token save secrets (in the table too), and how to finish in the browser or
+  the dashboard.
+- A kx built from a commit without a release tag (every pull request's build) skips the
+  "this kx is too old to import files" check, as a build without a version does.
+- kx now depends on `gopkg.in/yaml.v3`, to read the file's secrets.
+
+### Building
+
+- `make` no longer fails with "version does not match go tool version" when another Go
+  install left `GOROOT` in the environment.
+
 ## 1.3.0 (2026-12-21)
 
 ### AI agents: kx mcp

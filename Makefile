@@ -7,6 +7,12 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 FUZZTIME ?= 30s
 
+# A GOROOT left in the environment by another Go install makes go, once it
+# has switched to go.mod's toolchain, compile with that install's tools
+# ("version go1.25.3 does not match go tool version go1.27.5"). go finds
+# its own GOROOT, so it is never needed here.
+unexport GOROOT
+
 .PHONY: build test lint vuln fmt cross fuzz snapshot clean
 
 build: ## Build ./kx for this computer
@@ -48,6 +54,8 @@ fuzz: ## Run each fuzz test for FUZZTIME (default 30s)
 	$(GO) test ./internal/docker -run '^$$' -fuzz '^FuzzParseDockerContext$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/safetext -run '^$$' -fuzz '^FuzzNeutralize$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/safetext -run '^$$' -fuzz '^FuzzEscapeJSON$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/importfile -run '^$$' -fuzz '^FuzzCheck$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/importfile -run '^$$' -fuzz '^FuzzRead$$' -fuzztime $(FUZZTIME) -fuzzminimizetime 100x
 
 snapshot: ## Build release archives locally without publishing (needs goreleaser)
 	goreleaser release --snapshot --clean

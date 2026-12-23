@@ -277,6 +277,48 @@ build and push the image yourself, then deploy it:
 
 3. Deploy it: `kx deploy --image registry.kubernetix.ai/<org>/<app>:<tag>`
 
+### Import a Kubernetes file
+
+`kx import FILE` (kx 1.4 or later) creates an app from a Kubernetes file: a Deployment (or a
+Pod, ReplicaSet or Argo Rollout) with its Service, ConfigMaps and Secrets, in YAML or JSON.
+Kubernetix reads the file and kx shows what it would create, one line for each part of the
+file: imported, changed to fit your plan, needs input, not used, not supported, or not
+imported. On a terminal kx asks for what's missing (a secret's value without showing it) and
+then asks before it creates anything; it creates the file's secrets, then the app, and deploys
+it, waiting until it's live as `kx deploy` does. `-` reads the file from standard input.
+
+```sh
+kx import k8s.yaml                     # show what Kubernetix would create, then ask
+kx import k8s.yaml --dry-run --json    # only show it, as JSON
+kx import k8s.yaml --app web           # the file has several apps: start with web
+kx import k8s.yaml --yes --secret DB_URL --set env.LOG_LEVEL=info
+kx import k8s.yaml --yes --leave-empty DB_URL   # deploy without it; add it later
+kx import k8s.yaml --open              # finish in the dashboard, on Review
+```
+
+- **One app at a time.** With several, kx asks which on a terminal; elsewhere name it with
+  `--app`. A CronJob, a StatefulSet or a disk in the file isn't imported, and kx says so (and
+  what the Business plan offers for it).
+- **Inputs.** `--set KEY=VALUE` changes or fills in `name`, `image`, `port`, `size`,
+  `replicas`, `command`, `args` or `env.NAME`. A secret's value comes from `--secret NAME`,
+  which reads `$NAME` from kx's environment, never from the command line; `--set secret.X=`
+  is refused. `--leave-empty NAME` creates the app without it.
+- **In CI**, or with `-`, kx never asks: it shows what it would create and exits 0, or exits 2
+  (`import_input_needed`) when something is missing. `--yes` creates and deploys it. A token
+  for one app (a deploy token) can show a file but not create an app: `--yes` exits 3 before
+  anything is uploaded.
+- **Secrets.** kx saves a secret from the file only when it read the same value Kubernetix did
+  (a check keyed for this run). Values stay in kx's memory and go only into the request that
+  saves each secret; kx never prints them, writes them to a file, or puts them in `--json`, and
+  in GitHub Actions masks them first. If saving one fails, kx stops and names the secrets it
+  already saved, which stay.
+- **What Kubernetix keeps.** Every run says so before uploading: a copy of the file, with secret
+  and environment variable values removed, for the number of days Kubernetix gives. With
+  `--open`, the settings (never secret values) are kept for a few minutes so the dashboard can
+  open them.
+- **`KX_APP` and `.kx.json` don't apply**: the app is new, with the name Kubernetix proposes
+  (the workload's, or one close to it when that's taken) unless you give `--set name=...`.
+
 ### Your apps
 
 | Command | What it does |
@@ -602,9 +644,9 @@ above.
 |---|---|
 | 0 | Success (including a pull or merge request run that kx skips on purpose) |
 | 1 | Something unexpected (network, server) |
-| 2 | Usage: a flag, argument, `.kx.json` or missing Dockerfile; also an image Kubernetix refuses before deploying it (`image_refused`) |
+| 2 | Usage: a flag, argument, `.kx.json` or missing Dockerfile; also an image Kubernetix refuses before deploying it (`image_refused`), and a file `kx import` can't use (`import_unreadable`, `import_nothing_to_import`, `import_choose_app`, `import_input_needed`) |
 | 3 | Login, token or permission |
-| 4 | Not found; also an image Kubernetix doesn't find before deploying it (`image_not_found`) |
+| 4 | Not found; also an image Kubernetix doesn't find before deploying it (`image_not_found`), and `kx import` where Kubernetix doesn't import files, or needs a newer kx (`import_not_available`) |
 | 5 | A plan limit or rate limit, or new deploys paused for billing (payment overdue or subscription ended); also a version your plan has no room for, once Kubernetix reports it as such (until then, 8) |
 | 6 | The Docker build failed |
 | 7 | The image upload failed, or the version tag already holds another image |
@@ -647,7 +689,9 @@ Pipelines setups.
   environment limited to that branch). Rotate it by creating a new token and running
   `kx token revoke` on the old one; revocation takes effect at once.
 - kx sends no telemetry. Each request carries a User-Agent with kx's version, your OS and
-  architecture, and the name of the CI system, if any.
+  architecture, and the name of the CI system, if any. `kx import` uploads the file you give
+  it, and Kubernetix keeps a copy with secret and environment variable values removed; kx says
+  so on every run, before uploading.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

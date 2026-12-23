@@ -28,6 +28,7 @@ type Session struct {
 	flags   config.Flags // what Cfg was resolved from, to resolve it again after a login
 	command string       // the command's name under kx, like "deploy" or "token"
 	path    string       // the whole command, like "kx apps list"
+	noApp   bool         // KX_APP and the folder's app don't apply (kx import)
 
 	client *api.Client
 	who    *api.WhoAmI
@@ -36,15 +37,25 @@ type Session struct {
 // session resolves configuration for cmd. appFlag is the command's --app
 // value ("" if it has none).
 func (a *App) session(cmd *cobra.Command, appFlag string) (*Session, error) {
+	return a.newSession(cmd, appFlag, false)
+}
+
+// newAppSession is a session for a command that creates a new app (kx
+// import): KX_APP and the folder's app never pick one.
+func (a *App) newAppSession(cmd *cobra.Command) (*Session, error) {
+	return a.newSession(cmd, "", true)
+}
+
+func (a *App) newSession(cmd *cobra.Command, appFlag string, noApp bool) (*Session, error) {
 	flags := config.Flags{Org: a.orgFlag, App: appFlag, APIURL: a.apiURL, Dir: a.Dir}
-	cfg, err := config.Resolve(flags, a.Getenv)
+	cfg, err := resolveConfig(flags, a.Getenv, noApp)
 	if err != nil {
 		return nil, err
 	}
 	if err := refuseNameValueNames(cmd, cfg); err != nil {
 		return nil, err
 	}
-	return &Session{App: a, P: a.printer(), Cfg: cfg, CI: cfg.CI, flags: flags, command: topCommand(cmd), path: cmd.CommandPath()}, nil
+	return &Session{App: a, P: a.printer(), Cfg: cfg, CI: cfg.CI, flags: flags, command: topCommand(cmd), path: cmd.CommandPath(), noApp: noApp}, nil
 }
 
 // refuseNameValueNames refuses an app or organization name with "=" in it
@@ -170,12 +181,29 @@ func (s *Session) autoLogin(ctx context.Context) error {
 	if org != "" && saved != org {
 		return &kxerr.LoggedInElsewhere{Org: org, TokenOrg: saved, LastLogin: lastLogin, Command: s.path}
 	}
-	cfg, err := config.Resolve(s.flags, s.App.Getenv)
+	cfg, err := resolveConfig(s.flags, s.App.Getenv, s.noApp)
 	if err != nil {
 		return err
 	}
 	s.Cfg, s.CI = cfg, cfg.CI
 	return nil
+}
+
+// resolveConfig is config.Resolve; with noApp, KX_APP and the folder's app
+// are left out (the folder's organization still applies).
+func resolveConfig(f config.Flags, getenv func(string) string, noApp bool) (config.Resolved, error) {
+	if !noApp {
+		return config.Resolve(f, getenv)
+	}
+	f.App = ""
+	cfg, err := config.Resolve(f, func(k string) string {
+		if k == config.EnvApp {
+			return ""
+		}
+		return getenv(k)
+	})
+	cfg.App, cfg.AppID, cfg.AppSource = "", "", config.SourceUnset
+	return cfg, err
 }
 
 // loginRefused reports a saved login that Kubernetix says has expired, was
