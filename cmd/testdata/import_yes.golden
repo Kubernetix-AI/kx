@@ -6,7 +6,7 @@ changed        22    size Micro                    the file asks for 512Mi memor
 changed        6     replicas 1                    the file asks for 5; your Free plan runs up to 1
 imported       28    env 1 variable                LOG_LEVEL
 imported       30    secret STRIPE_KEY             STRIPE_KEY from Secret stripe, saved as a secret when you deploy
-needs input    35    secret DB_URL                 DB_URL: Secret db isn't in this file
+imported       35    secret DB_URL                 from $DB_URL (--secret), saved as a secret when you deploy
 imported       23    health check                  GET /healthz, from readinessProbe
 imported       -     address                       the app gets its own HTTPS address
 imported       41    -                             Secret stripe: 1 key, saved as a secret when you deploy

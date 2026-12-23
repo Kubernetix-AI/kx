@@ -112,6 +112,18 @@ func probeName(probe string) string {
 type copyCtx struct {
 	kind, name string
 	plan       string
+	// fullToken: the token is for the whole organization and has Configure,
+	// the most a token can have, so a refusal to save secrets isn't for a
+	// lack this token could fix (the server's one code doesn't say why).
+	fullToken bool
+}
+
+// cantSaveWhy is why kx can't save secrets with this token, for a row.
+func (c copyCtx) cantSaveWhy() string {
+	if c.fullToken {
+		return "Kubernetix didn't let this token save secrets"
+	}
+	return "this token can't save secrets"
 }
 
 func (c copyCtx) planName() string {
@@ -127,6 +139,15 @@ func envSecret(p rowParams) string {
 }
 
 // rowCopy is the WHY sentence of each code.
+// ownCodes are kx's own row codes, for what this run's flags change
+// (applyToRows) and a value kx couldn't read. The server never sends them.
+var ownCodes = map[string]bool{
+	envUnreadable: true, "object.secret_env_not_saved": true,
+	"name.set": true, "image.set": true, "port.set": true, "size.set": true, "replicas.set": true,
+	"command.set": true, "env.set": true,
+	"secret.from_flag": true, "secret.left_empty": true, "input.left_empty": true,
+}
+
 var rowCopy = map[string]func(p rowParams, c copyCtx) string{
 	// Name
 	"name.imported":   func(p rowParams, c copyCtx) string { return "from " + named(c.kind, or(c.name, p.s("used"))) },
@@ -300,7 +321,7 @@ var rowCopy = map[string]func(p rowParams, c copyCtx) string{
 		return s
 	},
 	"secret.needs_admin":       func(rowParams, copyCtx) string { return "only an admin can save secrets" },
-	"secret.token_cannot_save": func(rowParams, copyCtx) string { return "this token can't save secrets" },
+	"secret.token_cannot_save": func(_ rowParams, c copyCtx) string { return c.cantSaveWhy() },
 	"secret.sops": func(p rowParams, _ copyCtx) string {
 		return "the value of " + p.s("env_var") + " is encrypted with SOPS"
 	},
@@ -352,6 +373,32 @@ var rowCopy = map[string]func(p rowParams, c copyCtx) string{
 		n, _ := p.n("count")
 		return fmt.Sprintf("%s: %d %s, saved as %s when you deploy", named("Secret", p.s("name")), n,
 			plural2(n, "key", "keys"), plural2(n, "a secret", "secrets"))
+	},
+	"object.secret_env_not_saved": func(p rowParams, c copyCtx) string {
+		n, _ := p.n("count")
+		why := c.cantSaveWhy()
+		if p.s("why") == "secret.needs_admin" {
+			why = "only an admin can save secrets"
+		}
+		return fmt.Sprintf("%s: %d %s, not saved: %s", named("Secret", p.s("name")), n, plural2(n, "key", "keys"), why)
+	},
+
+	// What this run's flags change (kx's own codes, never the server's)
+	"name.set":     func(rowParams, copyCtx) string { return "you set it (--set name)" },
+	"image.set":    func(rowParams, copyCtx) string { return "you set it (--set image)" },
+	"port.set":     func(rowParams, copyCtx) string { return "you set it (--set port)" },
+	"size.set":     func(rowParams, copyCtx) string { return "you set it (--set size)" },
+	"replicas.set": func(rowParams, copyCtx) string { return "you set it (--set replicas)" },
+	"command.set":  func(p rowParams, _ copyCtx) string { return "you set it (--set " + or(p.s("field"), "command") + ")" },
+	"env.set":      func(p rowParams, _ copyCtx) string { return "you set it (--set env." + p.s("name") + ")" },
+	"secret.from_flag": func(p rowParams, _ copyCtx) string {
+		return "from $" + or(p.s("from"), p.s("save_as")) + " (--secret), saved as a secret when you deploy"
+	},
+	"secret.left_empty": func(p rowParams, _ copyCtx) string {
+		return "secret " + p.s("name") + " left empty (--leave-empty): add it later"
+	},
+	"input.left_empty": func(p rowParams, _ copyCtx) string {
+		return p.s("name") + " left empty (--leave-empty): add it later"
 	},
 	"object.mounted_files": func(p rowParams, _ copyCtx) string {
 		return named(p.s("kind"), p.s("name")) + " is mounted as files at " + p.s("mount_path") + ": add those in the dashboard"
@@ -557,7 +604,7 @@ func rowCreates(r api.ImportRow, appName string) string {
 		return "size " + p.s("used_size")
 	case strings.HasPrefix(code, "replicas."):
 		return "replicas " + p.s("used")
-	case code == "port.imported", code == "port.privileged":
+	case code == "port.imported", code == "port.privileged", code == "port.set":
 		return "port " + p.s("port")
 	case code == "port.not_set", code == "port.several":
 		return "port " + p.s("used")
@@ -570,7 +617,7 @@ func rowCreates(r api.ImportRow, appName string) string {
 		return "secret " + or(p.s("save_as"), p.s("env_var"))
 	case strings.HasPrefix(code, "health."):
 		return "health check"
-	case code == "image.imported", code == "image.no_tag":
+	case code == "image.imported", code == "image.no_tag", code == "image.set":
 		return "image " + p.s("image")
 	case code == "image.invalid":
 		return "image"

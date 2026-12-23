@@ -25,7 +25,7 @@
 # Every check prints one line, "PASS name: what happened", "FAIL name: ..." or
 # "SKIP name: why". kx 1.2 added kx env, kx scale, version tags, --repository
 # and writing a Dockerfile: a kx older than 1.2 skips those checks (a notice
-# on GitHub), and a kx 1.2 or newer that lacks one fails. kx 1.3 added
+# on GitHub), and a kx 1.2 or newer that lacks one fails. kx 1.4 added
 # kx import, the same way. Once a check that changes the app fails, the later
 # changes are skipped. The run exits 1 when any check failed. A token that
 # expires within 14 days is a warning.
@@ -48,7 +48,7 @@ set -uo pipefail
 E2E_VAR=KX_E2E_VAR
 SECRET=s3cr3t
 FEATURES_SINCE=1.2
-IMPORT_SINCE=1.3
+IMPORT_SINCE=1.4
 WARN_DAYS=14
 PROMPT="Create one now?"
 

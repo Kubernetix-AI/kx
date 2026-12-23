@@ -92,10 +92,10 @@ before tagging `v1.2.0` (a release candidate can go out before):
      dashboard): `kx env set` names it, saves nothing, and `kx env unset NAME` clears the way;
    - a token without Configure: kx stops before changing anything, with the fix for a login.
 
-## Before releasing 1.3
+## Before releasing 1.4
 
-kx 1.3 adds `kx import`, which needs Kubernetix's importer in production. Check each before
-tagging `v1.3.0` (a release candidate can go out before):
+kx 1.4 adds `kx import`, which needs Kubernetix's importer in production. Check each before
+tagging `v1.4.0` (a release candidate can go out before):
 
 1. **The importer and the hand-off are live** in production: `GET /api/v1/apps/import/config`,
    `POST /api/v1/apps/import/preview` and import-aware `POST /api/v1/orgs/{org}/secrets` and

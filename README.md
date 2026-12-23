@@ -279,7 +279,7 @@ build and push the image yourself, then deploy it:
 
 ### Import a Kubernetes file
 
-`kx import FILE` (kx 1.3 or later) creates an app from a Kubernetes file: a Deployment (or a
+`kx import FILE` (kx 1.4 or later) creates an app from a Kubernetes file: a Deployment (or a
 Pod, ReplicaSet or Argo Rollout) with its Service, ConfigMaps and Secrets, in YAML or JSON.
 Kubernetix reads the file and kx shows what it would create, one line for each part of the
 file: imported, changed to fit your plan, needs input, not used, not supported, or not

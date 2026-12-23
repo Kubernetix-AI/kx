@@ -22,7 +22,7 @@ leaves open, and where it differs from the plan.
 | `cmd/testdata/yaml-import/codes.generated.json` | A byte copy of PR 2's `frontend/src/lib/yamlImport/codes.generated.json` (last changed in PR 2 commit `82977cfe5`), for `TestImportCopy_EveryCode`. |
 | `internal/importfile/testdata/hmac_vector.json` | A byte copy of PR 2's `control-plane/platform-api/src/testdata/yaml-import/hmac_vector.json` (added in `82977cfe5`): the HMAC vector shared with platform-api and the dashboard's tests. |
 | `cmd/import_fake_test.go`, `cmd/import_test.go` | The fake importer (PR 2's contract: every response code and refusal), golden, exit-code, canary, version and catalogue tests. |
-| `scripts/e2e.sh` | `check_import` (kx 1.3 or later), with the e2e app's token. |
+| `scripts/e2e.sh` | `check_import` (kx 1.4 or later), with the e2e app's token. |
 
 ## Decisions the plan leaves open
 
@@ -86,7 +86,7 @@ leaves open, and where it differs from the plan.
      D25 line (the same words kx prints);
    - two importable workloads with the same name (different kinds or namespaces) can't be told
      apart by `candidate`: PR 7 takes the first; kx names the one the person chose.
-2. **Version.** The plan's §3.6.12 moves `## Unreleased` into `## 1.3.0`: done, with the
+2. **Version.** The plan's §3.6.12 moves `## Unreleased` into `## 1.3.0`: done, as `## 1.4.0` since kx mcp shipped as 1.3.0, with the
    release itself waiting for D20 (`YAML_IMPORT=on`).
 3. **A new dependency**, `gopkg.in/yaml.v3` v3.0.1 (MIT and Apache-2.0, in
    `THIRD_PARTY_NOTICES.md`). It was not in `go.mod` before. `go.sum` also gains the module
@@ -96,8 +96,8 @@ leaves open, and where it differs from the plan.
 4. **The e2e checks** run with the e2e app's token, so they never create an app: `--dry-run`
    rows, `--json` keys, a missing input in CI exits 2 with no canary printed, and `--yes`
    exits 3. They need PR 2 in production and `e2e-gi42` on `YAML_IMPORT_ORGS`; until then
-   `import-dry-run` fails with exit 4 for a kx 1.3. The creating paths are checked by hand
-   before tagging (`docs/RELEASING.md`, "Before releasing 1.3").
+   `import-dry-run` fails with exit 4 for a kx 1.4. The creating paths are checked by hand
+   before tagging (`docs/RELEASING.md`, "Before releasing 1.4").
 
 ## Tests
 

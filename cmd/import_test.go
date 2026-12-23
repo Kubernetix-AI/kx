@@ -228,8 +228,23 @@ func TestImportCopy_EveryCode(t *testing.T) {
 		}
 	}
 	for code := range rowCopy {
-		if _, ok := cat.Codes[code]; !ok && code != envUnreadable {
+		if _, ok := cat.Codes[code]; !ok && !ownCodes[code] {
 			t.Errorf("import_copy.go has a sentence for %s, which the catalogue doesn't list", code)
+		}
+	}
+	for code := range ownCodes {
+		if _, taken := cat.Codes[code]; taken {
+			t.Errorf("kx's own code %s is also one of the server's", code)
+		}
+		f, ok := rowCopy[code]
+		if !ok {
+			t.Errorf("kx's own code %s has no sentence", code)
+			continue
+		}
+		for _, p := range []rowParams{{"name": "N", "save_as": "S", "from": "F", "field": "args", "count": 2, "why": "secret.needs_admin"}, {}} {
+			if s := f(p, copyCtx{}); s == "" || strings.Contains(s, "%!") || strings.Contains(s, "<nil>") {
+				t.Errorf("%s: sentence %q", code, s)
+			}
 		}
 	}
 	for _, l := range cat.Labels {
@@ -783,6 +798,87 @@ func TestImport_SetOverlays(t *testing.T) {
 	}
 }
 
+// The table shows what kx will create with this run's flags, not only
+// what the file says, and never a value from --set env.NAME or a secret.
+func TestImport_TableShowsFlags(t *testing.T) {
+	h, _ := importHarness(t)
+	h.env["DB_URL"] = canaryFlag
+	h.expect(h.run("import", "k8s.yaml", "--dry-run", "--secret", "DB_URL",
+		"--set", "name=shop-web", "--set", "port=9090", "--set", "replicas=1", "--set", "size=small",
+		"--set", "image=ghcr.io/acme/web:1.5.0", "--set", "env.MODE=fast-canary"), 0)
+	out := h.out.String()
+	for _, want := range []string{
+		"changed        4     app shop-web                  you set it (--set name)",
+		"image ghcr.io/acme/web:1.5.0  you set it (--set image)",
+		"port 9090                     you set it (--set port)",
+		"size Small                    you set it (--set size)",
+		"replicas 1                    you set it (--set replicas)",
+		"env MODE                      you set it (--set env.MODE)",
+		"imported       35    secret DB_URL                 from $DB_URL (--secret), saved as a secret when you deploy",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the table lacks %q:\n%s", want, out)
+		}
+	}
+	for _, old := range []string{"size Micro", "port 8080", "image ghcr.io/acme/web:1.4.2", "needs input", "fast-canary", canaryFlag} {
+		if strings.Contains(out+h.err.String(), old) {
+			t.Errorf("the output still has %q:\n%s", old, out)
+		}
+	}
+
+	h, _ = importHarness(t)
+	h.expect(h.run("import", "k8s.yaml", "--dry-run", "--json", "--leave-empty", "DB_URL", "--leave-empty", "STRIPE_KEY", "--set", "size=small"), 0)
+	var got struct {
+		Rows []struct{ Label, Code, Creates, Reason string }
+		Need []struct{ Key string } `json:"inputs_needed"`
+	}
+	if err := json.Unmarshal(h.out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, r := range got.Rows {
+		seen[r.Code] += r.Label + "|" + r.Creates + "|" + r.Reason + "\n"
+	}
+	if seen["secret.left_empty"] != "not_used|-|secret STRIPE_KEY left empty (--leave-empty): add it later\nnot_used|-|secret DB_URL left empty (--leave-empty): add it later\n" {
+		t.Errorf("left-empty rows = %q", seen["secret.left_empty"])
+	}
+	if seen["size.set"] != "changed|size small|you set it (--set size)\n" {
+		t.Errorf("size row = %q", seen["size.set"])
+	}
+	if len(got.Need) != 0 || seen["secret.imported"] != "" || seen["secret.missing"] != "" {
+		t.Errorf("inputs_needed = %v, rows = %v", got.Need, seen)
+	}
+}
+
+// A token without Configure is told to use one with it. (A token that has
+// it and is still refused is told tokens can't yet: TestImport_Tokens.)
+func TestImport_CannotSaveWithoutConfigure(t *testing.T) {
+	h, im := importHarness(t)
+	im.mode = cannotSave
+	tok := h.api.who[tokCorp].Token
+	tok.Permissions = slices.DeleteFunc(tok.Permissions, func(p string) bool { return p == api.PermConfigure })
+	h.expect(h.run("import", "k8s.yaml", "--yes", "--leave-empty", "DB_URL"), 2)
+	want := "This token can't save secrets.\nUse a token for the whole organization with Configure, or deploy without it (--leave-empty STRIPE_KEY).\n"
+	if !strings.HasSuffix(h.err.String(), want) {
+		t.Errorf("stderr = %q", h.err.String())
+	}
+	if out := h.out.String(); !strings.Contains(out, "not saved: this token can't save secrets") || strings.Contains(out, "Kubernetix didn't let") {
+		t.Errorf("table:\n%s", out)
+	}
+}
+
+// A token that can't save secrets: the file's Secret object says so too,
+// instead of "saved when you deploy".
+func TestImport_CannotSaveSecretObjectRow(t *testing.T) {
+	h, im := importHarness(t)
+	im.mode = cannotSave
+	h.expect(h.run("import", "k8s.yaml", "--dry-run"), 0)
+	out := h.out.String()
+	if !strings.Contains(out, "Secret stripe: 1 key, not saved: Kubernetix didn't let this token save secrets") || strings.Contains(out, "this token can't save secrets") || strings.Contains(out, "saved as a secret when you deploy") {
+		t.Errorf("table:\n%s", out)
+	}
+}
+
 // The first failure stops everything and says which secrets stay.
 func TestImport_SecretFails(t *testing.T) {
 	h, im := importHarness(t)
@@ -872,13 +968,13 @@ func TestImport_Tokens(t *testing.T) {
 		h, im := importHarness(t)
 		im.mode = cannotSave
 		h.expect(h.run("import", "k8s.yaml", "--yes"), 2)
-		want := "This token can't save secrets.\nUse a token for the whole organization with Configure, or deploy without them (--leave-empty STRIPE_KEY).\n"
+		want := "Kubernetix didn't let this token save secrets.\nAdd STRIPE_KEY and DB_URL in the dashboard first, or deploy without them (--leave-empty STRIPE_KEY --leave-empty DB_URL) and add them there after.\n"
 		if !strings.HasSuffix(h.err.String(), want) {
 			t.Errorf("stderr = %q", h.err.String())
 		}
 		h.env["DB_URL"] = canaryFlag
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--secret", "DB_URL"), 2)
-		if !strings.HasSuffix(h.err.String(), "This token can't save secrets.\nUse a token for the whole organization with Configure, or deploy without them (--leave-empty DB_URL).\n") {
+		if !strings.HasSuffix(h.err.String(), "Kubernetix didn't let this token save secrets.\nAdd DB_URL in the dashboard first, or deploy without it (--leave-empty DB_URL) and add it there after.\n") {
 			t.Errorf("stderr = %q", h.err.String())
 		}
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--leave-empty", "STRIPE_KEY", "--leave-empty", "DB_URL"), 0)
@@ -933,7 +1029,7 @@ func TestImport_Terminal(t *testing.T) {
 		im.mode = cannotSave
 		h.tty, h.stdin = true, "y\ny\n"
 		h.expect(h.run("import", "k8s.yaml"), 0)
-		if !strings.Contains(h.err.String(), "This token can't save secrets.\nDeploy web without STRIPE_KEY and DB_URL? [y/N] ") {
+		if !strings.Contains(h.err.String(), "Kubernetix didn't let this token save secrets.\nDeploy web without STRIPE_KEY and DB_URL? [y/N] ") {
 			t.Errorf("stderr = %q", h.err.String())
 		}
 		if len(im.saved) > 0 || h.api.newApps[0]["secret_bindings"] != nil {

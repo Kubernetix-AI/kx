@@ -27,7 +27,21 @@
   `import_input_needed`; exit 4 `import_not_available` when Kubernetix doesn't import files for
   the organization, or needs a newer kx. A token for one app can show a file but not create an
   app (exit 3 with `--yes`).
+- The table and `--json` rows show what kx will create with the run's flags, not only what the
+  file says: a `--set` value replaces its row ("you set it"), a secret from `--secret` is no
+  longer "needs input", and what `--leave-empty` names is shown as left empty. Rows never hold
+  a value from `--set env.NAME` or a secret. When the token can't save secrets, the file's
+  Secret objects say "not saved" instead of "saved when you deploy", and the fix names every
+  secret to leave empty, so the suggested command works as it is. A token that already has
+  Configure for the whole organization is no longer told to use one: kx says Kubernetix
+  didn't let this token save secrets (in the table too), and how to finish in the browser or
+  the dashboard.
 - kx now depends on `gopkg.in/yaml.v3`, to read the file's secrets.
+
+### Building
+
+- `make` no longer fails with "version does not match go tool version" when another Go
+  install left `GOROOT` in the environment.
 
 ## 1.3.0 (2026-12-21)
 

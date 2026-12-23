@@ -142,6 +142,7 @@ type importNeed struct {
 	secret *api.ImportSecret // for secret.NAME
 	given  bool              // a value came from a flag or the prompt
 	left   bool              // left out (--leave-empty, or the prompt)
+	from   string            // the --secret name the value came from
 }
 
 func (n *importNeed) isSecret() bool { return strings.HasPrefix(n.key, "secret.") }
@@ -704,7 +705,134 @@ func (r *importRun) prepare() error {
 	r.rows = append(r.rows, c.OtherRows...)
 	r.checkSecrets()
 	r.listNeeds()
-	return r.applyFlags()
+	if err := r.applyFlags(); err != nil {
+		return err
+	}
+	r.applyToRows()
+	return nil
+}
+
+// setRowPrefix is the code prefix of the row a --set key replaces.
+var setRowPrefix = map[string]string{"name": "name.", "image": "image.", "port": "port.", "size": "size.", "replicas": "replicas.", "command": "command.", "args": "command."}
+
+// applyToRows makes the rows say what kx will create with this run's
+// flags, not only what the file says: a --set value replaces its row, a
+// secret from --secret is no longer "needs input", and what --leave-empty
+// names is shown as left empty. When the token can't save secrets, the
+// file's Secret objects say so too, instead of "saved when you deploy".
+// Rows never hold a value from --set env.NAME or a secret.
+func (r *importRun) applyToRows() {
+	cantSave := ""
+	for _, n := range r.needs {
+		if n.cantSave() && cantSave != "secret.needs_admin" {
+			cantSave = n.code
+		}
+	}
+	for i := range r.rows {
+		row := &r.rows[i]
+		p := rowParams(row.Params)
+		switch {
+		case row.Code == "object.secret_env" && cantSave != "":
+			r.rewriteRow(row, "object.secret_env_not_saved", "not_imported_now", map[string]any{"why": cantSave})
+		case strings.HasPrefix(row.Code, "secret."):
+			saveAs := or(p.s("save_as"), p.s("env_var"))
+			n := r.need("secret." + saveAs)
+			switch {
+			case saveAs == "":
+			case r.secretLeft(saveAs) || (n != nil && n.left):
+				r.rewriteRow(row, "secret.left_empty", "not_used", map[string]any{"name": saveAs})
+			case n != nil && n.given && row.Label == "needs_input":
+				r.rewriteRow(row, "secret.from_flag", "imported", map[string]any{"save_as": saveAs, "from": or(n.from, saveAs)})
+			}
+		case row.Label == "needs_input" && p.s("input") != "":
+			if n := r.need(p.s("input")); n != nil && n.left {
+				r.rewriteRow(row, "input.left_empty", "not_used", map[string]any{"name": n.name()})
+			}
+		}
+	}
+	for _, k := range sortedKeys(r.sets) {
+		v := r.sets[k]
+		params := map[string]any{"flag": k}
+		code, at := "", -1
+		if name, ok := strings.CutPrefix(k, "env."); ok {
+			code, params["name"] = "env.set", name
+			for i := range r.rows {
+				if p := rowParams(r.rows[i].Params); p.s("input") == k && strings.HasPrefix(r.rows[i].Code, "env.") {
+					at = i
+				}
+			}
+		} else {
+			prefix := setRowPrefix[k]
+			if prefix == "" {
+				continue
+			}
+			code = strings.TrimSuffix(prefix, ".") + ".set"
+			switch k {
+			case "name":
+				params["used"] = v
+			case "image":
+				params["image"] = v
+			case "port":
+				params["port"] = v
+			case "size":
+				params["used_size"] = v
+			case "replicas":
+				params["used"] = v
+			default:
+				params["field"] = k
+			}
+			for i := range r.rows {
+				row := r.rows[i]
+				if !strings.HasPrefix(row.Code, prefix) || rowCreates(row, "") == "-" {
+					continue
+				}
+				if prefix == "command." && or(rowParams(row.Params).s("field"), "command") != k {
+					continue
+				}
+				at = i
+				break
+			}
+		}
+		row := api.ImportRow{Field: strings.SplitN(k, ".", 2)[0]}
+		if at >= 0 {
+			row = r.rows[at]
+		}
+		r.rewriteRow(&row, code, "changed", params)
+		if at >= 0 {
+			r.rows[at] = row
+			continue
+		}
+		// No row to replace: put it after the app's other variables, or
+		// after the last row that creates something.
+		last, lastEnv := -1, -1
+		for i := range r.rows {
+			if strings.HasPrefix(r.rows[i].Code, "env.") {
+				lastEnv = i
+			}
+			if rowCreates(r.rows[i], "") != "-" {
+				last = i
+			}
+		}
+		if lastEnv >= 0 && strings.HasPrefix(code, "env.") {
+			last = lastEnv
+		}
+		r.rows = append(r.rows[:last+1], append([]api.ImportRow{row}, r.rows[last+1:]...)...)
+	}
+}
+
+// rewriteRow gives row a code and label of kx's own, keeping its place in
+// the file and adding params to a copy of its own.
+func (r *importRun) rewriteRow(row *api.ImportRow, code, label string, params map[string]any) {
+	m := map[string]any{}
+	for k, v := range row.Params {
+		if k != "input" {
+			m[k] = v
+		}
+	}
+	for k, v := range params {
+		m[k] = v
+	}
+	row.Code, row.Label, row.Tone, row.Params = code, label, "", m
 }
 
 func (r *importRun) decodeProposal() error {
@@ -859,7 +987,7 @@ func (r *importRun) applyFlags() error {
 				what, fix := r.cantSaveCopy([]*importNeed{n})
 				return &kxerr.Usage{Code: "import_input_needed", What: what, Fix: fix}
 			}
-			n.given = true
+			n.given, n.from = true, name
 		}
 		r.secrets[s.SaveAs] = r.flagSecrets[name]
 	}
@@ -932,7 +1060,13 @@ func (r *importRun) appName() string {
 }
 
 func (r *importRun) copyCtx() copyCtx {
-	return copyCtx{kind: r.chosen.Kind, name: r.chosen.Name, plan: r.pv.Plan.Name}
+	return copyCtx{kind: r.chosen.Kind, name: r.chosen.Name, plan: r.pv.Plan.Name, fullToken: r.fullToken()}
+}
+
+// fullToken reports a token for the whole organization with Configure.
+func (r *importRun) fullToken() bool {
+	t := r.who.Token
+	return t != nil && !t.AppScoped() && t.Can(api.PermConfigure)
 }
 
 // show prints the table (or nothing yet, with --json) and the offer.
@@ -1089,15 +1223,28 @@ func (r *importRun) cantSaveCopy(ns []*importNeed) (what, fix string) {
 		admin = admin || n.code == "secret.needs_admin"
 	}
 	list := joinAnd(names)
-	example := names[0]
+	// Every name, so the suggested command works as it is.
+	leaveFlags := "--leave-empty " + strings.Join(names, " --leave-empty ")
 	if admin {
-		return "Only an admin can save secrets.", fmt.Sprintf("Ask an admin to add %s, or deploy without %s (--leave-empty %s).", list, itThem(len(ns)), example)
+		return "Only an admin can save secrets.", fmt.Sprintf("Ask an admin to add %s, or deploy without %s (%s).", list, itThem(len(ns)), leaveFlags)
 	}
-	open := ""
+	browser, open := "", ""
 	if r.cfg != nil && r.cfg.HandoffMinutes > 0 {
-		open = ", finish in the browser (kx import " + r.fileWord() + " --open)"
+		browser = "kx import " + r.fileWord() + " --open"
+		open = ", finish in the browser (" + browser + ")"
 	}
-	return "This token can't save secrets.", "Use a token for the whole organization with Configure" + open + ", or deploy without them (--leave-empty " + example + ")."
+	without := "deploy without " + itThem(len(ns)) + " (" + leaveFlags + ")"
+	// A token for the whole organization with Configure is the most a token
+	// can have: when Kubernetix still refuses, another token won't help. kx
+	// can't tell why (token secrets switched off, or the token's creator
+	// isn't an admin), so it says only what happened and what works.
+	if r.fullToken() {
+		if browser != "" {
+			return "Kubernetix didn't let this token save secrets.", "Finish in the browser (" + browser + "), or " + without + " and add " + itThem(len(ns)) + " in the dashboard."
+		}
+		return "Kubernetix didn't let this token save secrets.", "Add " + list + " in the dashboard first, or " + without + " and add " + itThem(len(ns)) + " there after."
+	}
+	return "This token can't save secrets.", "Use a token for the whole organization with Configure" + open + ", or " + without + "."
 }
 
 // ask asks for each input the app still needs, then whether to create

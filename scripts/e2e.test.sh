@@ -139,7 +139,7 @@ if $help; then
     env | scale)
       if [ "$mode" != 1.1 ]; then printf 'Usage:\n  kx %s [flags]\n' "$cmd"; else printf 'Usage:\n  kx [flags]\n  kx <command>\n'; fi ;;
     import)
-      if [ "$mode" = 1.3 ]; then printf 'Usage:\n  kx import FILE|- [flags]\n'; else printf 'Usage:\n  kx [flags]\n  kx <command>\n'; fi ;;
+      if [ "$mode" = 1.4 ]; then printf 'Usage:\n  kx import FILE|- [flags]\n'; else printf 'Usage:\n  kx [flags]\n  kx <command>\n'; fi ;;
     deploy)
       printf 'Usage:\n  kx deploy [flags]\n\nOptions:\n      --app app   the app\n'
       if [ "$mode" != 1.1 ]; then printf '      --tag tag   also push the image under this tag\n      --repository repository   the repository\n'; fi ;;
@@ -267,7 +267,7 @@ case "$cmd" in
   logs)
     if ! bug no-logs; then cat "$S/requests" 2>/dev/null || true; fi ;;
   import)
-    [ "$mode" = 1.3 ] || unknown import
+    [ "$mode" = 1.4 ] || unknown import
     # refuse CODE EXIT MESSAGE: kx's error, as JSON with --json.
     refuse() {
       if $json; then printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$3"; else echo "$3" >&2; fi
@@ -373,7 +373,7 @@ for line in "PASS version: kx 1.2.0" "PASS token:" "PASS mistyped-command:" "PAS
   expect_in "kx 1.2: ${line%%:*}" "$line" "$TMP/full.out"
 done
 expect_not_in "kx 1.2: nothing fails" "FAIL " "$TMP/full.out"
-expect_eq "kx 1.2: only kx 1.3's import is skipped" "SKIP import: kx 1.2.0 has no kx import (kx 1.3 added it), so this check is skipped" "$(grep 'SKIP ' "$TMP/full.out")"
+expect_eq "kx 1.2: only kx 1.4's import is skipped" "SKIP import: kx 1.2.0 has no kx import (kx 1.4 added it), so this check is skipped" "$(grep 'SKIP ' "$TMP/full.out")"
 expect_in "kx 1.2: the summary counts the checks and the deploys" "e2e: 20 passed, 0 failed, 1 skipped; deploys: 5 this run, 95 of 100 left today in e2e-gi42" "$TMP/full.out"
 expect_not_in "kx 1.2: kx import isn't run" "import k8s.yaml" "$TMP/full.calls"
 expect_eq "kx 1.2: the platform saw 5 deploys" 5 "$(state_of full used)"
@@ -404,47 +404,47 @@ expect_eq "pull request: the run passes (kx runs as a generic CI)" 0 "$(rc_of pr
 expect_in "pull request: the job summary has a table" "| PASS | deploy |" "$TMP/pr.summary"
 expect_in "pull request: the summary counts the checks" "20 passed, 0 failed, 1 skipped; deploys: 5 this run" "$TMP/pr.summary"
 
-echo "# kx 1.3: kx import reads a file, prints no value from it, and creates nothing"
-e2e run v13 FAKE_MODE=1.3
-expect_eq "kx 1.3: the run passes" 0 "$(rc_of v13)"
-for line in "PASS version: kx 1.3.0" "PASS import-dry-run: kx import --dry-run showed 2 rows for app kx-e2e-import-4242-1" \
+echo "# kx 1.4: kx import reads a file, prints no value from it, and creates nothing"
+e2e run v14 FAKE_MODE=1.4
+expect_eq "kx 1.4: the run passes" 0 "$(rc_of v14)"
+for line in "PASS version: kx 1.4.0" "PASS import-dry-run: kx import --dry-run showed 2 rows for app kx-e2e-import-4242-1" \
   "PASS import-json:" "PASS import-input:" "PASS import-yes:" "PASS env-set:" "PASS logs:"; do
-  expect_in "kx 1.3: ${line%%:*}" "$line" "$TMP/v13.out"
+  expect_in "kx 1.4: ${line%%:*}" "$line" "$TMP/v14.out"
 done
-expect_not_in "kx 1.3: nothing fails" "FAIL " "$TMP/v13.out"
-expect_not_in "kx 1.3: nothing is skipped" "SKIP " "$TMP/v13.out"
-expect_in "kx 1.3: the summary counts the checks; kx import doesn't deploy" "e2e: 24 passed, 0 failed, 0 skipped; deploys: 5 this run" "$TMP/v13.out"
-expect_in "kx 1.3: kx import runs as any CI, with the token" "import k8s.yaml --dry-run | GITHUB_ACTIONS= CI=true token=set tty=no" "$TMP/v13.calls"
-expect_in "kx 1.3: --yes is tried" "import k8s.yaml --yes --json |" "$TMP/v13.calls"
-expect_in "kx 1.3: the file has a value in a Secret's data" "kind: Secret" "$TMP/v13.work/import/k8s.yaml"
-expect_in "kx 1.3: and an input kx must ask for" "name: kx-e2e-import-4242-1-db" "$TMP/v13.work/import/k8s.yaml"
-canary="$(sed -n 's/^ *value: \(kxcanary-[0-9a-f]*\)-env$/\1/p' "$TMP/v13.work/import/k8s.yaml")"
-expect_eq "kx 1.3: the file's values are a random canary" 25 "${#canary}"
-expect_in "kx 1.3: the Secret's data is base64" "api-key: $(printf '%s-data' "$canary" | base64 | tr -d '\n')" "$TMP/v13.work/import/k8s.yaml"
-expect_not_in "kx 1.3: the canary is never in the run's output" "$canary" "$TMP/v13.out"
+expect_not_in "kx 1.4: nothing fails" "FAIL " "$TMP/v14.out"
+expect_not_in "kx 1.4: nothing is skipped" "SKIP " "$TMP/v14.out"
+expect_in "kx 1.4: the summary counts the checks; kx import doesn't deploy" "e2e: 24 passed, 0 failed, 0 skipped; deploys: 5 this run" "$TMP/v14.out"
+expect_in "kx 1.4: kx import runs as any CI, with the token" "import k8s.yaml --dry-run | GITHUB_ACTIONS= CI=true token=set tty=no" "$TMP/v14.calls"
+expect_in "kx 1.4: --yes is tried" "import k8s.yaml --yes --json |" "$TMP/v14.calls"
+expect_in "kx 1.4: the file has a value in a Secret's data" "kind: Secret" "$TMP/v14.work/import/k8s.yaml"
+expect_in "kx 1.4: and an input kx must ask for" "name: kx-e2e-import-4242-1-db" "$TMP/v14.work/import/k8s.yaml"
+canary="$(sed -n 's/^ *value: \(kxcanary-[0-9a-f]*\)-env$/\1/p' "$TMP/v14.work/import/k8s.yaml")"
+expect_eq "kx 1.4: the file's values are a random canary" 25 "${#canary}"
+expect_in "kx 1.4: the Secret's data is base64" "api-key: $(printf '%s-data' "$canary" | base64 | tr -d '\n')" "$TMP/v14.work/import/k8s.yaml"
+expect_not_in "kx 1.4: the canary is never in the run's output" "$canary" "$TMP/v14.out"
 if command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null; then
-  expect_eq "kx 1.3: the file is YAML with two objects" "Deployment Secret" \
-    "$(python3 -c 'import sys, yaml; print(" ".join(d["kind"] for d in yaml.safe_load_all(open(sys.argv[1]))))' "$TMP/v13.work/import/k8s.yaml")"
+  expect_eq "kx 1.4: the file is YAML with two objects" "Deployment Secret" \
+    "$(python3 -c 'import sys, yaml; print(" ".join(d["kind"] for d in yaml.safe_load_all(open(sys.argv[1]))))' "$TMP/v14.work/import/k8s.yaml")"
 fi
 
 echo "# kx import's mistakes"
-e2e run import-canary FAKE_MODE=1.3 FAKE_BUG=import-print-canary
+e2e run import-canary FAKE_MODE=1.4 FAKE_BUG=import-print-canary
 expect_eq "a printed canary fails the run" 1 "$(rc_of import-canary)"
 for step in import-dry-run import-json import-input; do
   expect_in "a printed canary fails $step" "FAIL $step: kx import" "$TMP/import-canary.out"
 done
-e2e run import-off FAKE_MODE=1.3 FAKE_BUG=import-off
+e2e run import-off FAKE_MODE=1.4 FAKE_BUG=import-off
 expect_in "an organization Kubernetix doesn't import for fails, and says what's needed" \
   "FAIL import-dry-run: kx import --dry-run exited 4: Importing Kubernetes files isn't available for e2e-gi42 yet. Kubernetix must import files for e2e-gi42 (YAML_IMPORT, and the organization on YAML_IMPORT_ORGS)" "$TMP/import-off.out"
 expect_not_in "after that, the other import checks aren't run" "import-json" "$TMP/import-off.out"
-e2e run import-keys FAKE_MODE=1.3 FAKE_BUG=import-json-keys
+e2e run import-keys FAKE_MODE=1.4 FAKE_BUG=import-json-keys
 expect_in "--json without dry_run fails" "FAIL import-json:" "$TMP/import-keys.out"
-e2e run import-input FAKE_MODE=1.3 FAKE_BUG=import-input-exit-0
+e2e run import-input FAKE_MODE=1.4 FAKE_BUG=import-input-exit-0
 expect_in "a missing input in CI must exit 2" "FAIL import-input: kx import in CI with an input missing exited 0" "$TMP/import-input.out"
-e2e run import-yes FAKE_MODE=1.3 FAKE_BUG=import-yes-creates
+e2e run import-yes FAKE_MODE=1.4 FAKE_BUG=import-yes-creates
 expect_in "--yes with a token for one app must exit 3" "FAIL import-yes: kx import --yes with a token for one app exited 0" "$TMP/import-yes.out"
-e2e run import-missing FAKE_MODE=1.2 FAKE_VERSION=1.3.0
-expect_in "a kx 1.3.0 without kx import fails" "FAIL import: kx 1.3.0 has no kx import, which kx 1.3 added" "$TMP/import-missing.out"
+e2e run import-missing FAKE_MODE=1.2 FAKE_VERSION=1.4.0
+expect_in "a kx 1.4.0 without kx import fails" "FAIL import: kx 1.4.0 has no kx import, which kx 1.4 added" "$TMP/import-missing.out"
 
 echo "# kx 1.1: kx 1.2's checks are skipped"
 e2e run old FAKE_MODE=1.1 FAKE_VERSION=1.1.1-0.20261129061246-d647595d551b
