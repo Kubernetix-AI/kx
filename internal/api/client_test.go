@@ -147,6 +147,71 @@ func TestClient_NoRetryOn500OrForPlainPOST(t *testing.T) {
 	})
 }
 
+// Too many requests (429): Kubernetix did nothing, so kx waits as long as
+// it asks and sends the request again, a plain POST too. A wait longer
+// than kx's longest is reported at once.
+func TestClient_RetriesWhenRateLimited(t *testing.T) {
+	for _, tc := range []struct {
+		name, retryAfter string
+		wantRequests     int32
+		wantErr          bool
+	}{
+		{"a short wait", "2", 3, false},
+		{"no wait given", "", 3, false},
+		{"the longest wait", "10", 3, false},
+		{"a wait kx doesn't sit out", "11", 1, true},
+		{"an hour", "3600", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var n atomic.Int32
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if n.Add(1) < 3 {
+					if tc.retryAfter != "" {
+						w.Header().Set("Retry-After", tc.retryAfter)
+					}
+					writeJSON(w, 429, map[string]string{"error": "rate_limit_exceeded", "message": "Too many requests from this API token."})
+					return
+				}
+				writeJSON(w, 201, map[string]any{"id": "app-1", "name": "shop-api"})
+			})
+			var waits []time.Duration
+			c.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+			_, err := c.CreateApp(context.Background(), CreateAppRequest{Name: "shop-api"})
+			var apiErr *Error
+			if tc.wantErr != (err != nil) || (tc.wantErr && (!errors.As(err, &apiErr) || apiErr.Status != 429)) {
+				t.Fatalf("err = %v, want an error: %v", err, tc.wantErr)
+			}
+			if n.Load() != tc.wantRequests {
+				t.Fatalf("requests = %d, want %d", n.Load(), tc.wantRequests)
+			}
+			if tc.wantErr && len(waits) != 0 {
+				t.Fatalf("waits = %v, want none", waits)
+			}
+			if d, _ := time.ParseDuration(tc.retryAfter + "s"); !tc.wantErr && tc.retryAfter != "" && (len(waits) != 2 || waits[0] != d || waits[1] != d) {
+				t.Fatalf("waits = %v, want %v twice", waits, d)
+			}
+		})
+	}
+}
+
+// kx gives up on 429 after its retries, with the server's answer.
+func TestClient_RateLimitedGivesUpAfterMaxRetries(t *testing.T) {
+	var n atomic.Int32
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, 429, map[string]string{"error": "rate_limit_exceeded", "message": "Too many requests from this API token."})
+	})
+	_, err := c.GetApp(context.Background(), "app-1")
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Status != 429 || apiErr.RetryAfter != time.Second {
+		t.Fatalf("err = %v", err)
+	}
+	if n.Load() != int32(c.MaxRetries)+1 {
+		t.Fatalf("requests = %d, want %d", n.Load(), c.MaxRetries+1)
+	}
+}
+
 func TestClient_RetriesPOSTWithIdempotencyKeyReusingIt(t *testing.T) {
 	var keys []string
 	var bodies []string

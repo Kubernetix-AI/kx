@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- When Kubernetix answers "too many requests" (429), kx waits as long as Kubernetix asks, up
+  to 10 seconds, and sends the request again, up to 3 times, instead of stopping at once with
+  exit code 5. A token may send 100 requests a minute, and several kx commands one straight
+  after another in a CI job could reach that. A longer wait (an hourly or daily limit) is
+  reported straight away, as before.
+- `kx import --secret NAME` for a secret the token can't save: the fix now names every secret
+  the token can't save, not only that one, so the suggested `--leave-empty` command works as
+  it is.
+
 ## 1.4.0 (2026-12-23)
 
 ### Import a Kubernetes file

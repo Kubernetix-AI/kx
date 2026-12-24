@@ -177,8 +177,9 @@ func (c *Client) PreviewImport(ctx context.Context, req ImportPreviewRequest, id
 	return &out, c.do(ctx, http.MethodPost, "/apps/import/preview", nil, req, idempotencyKey, &out)
 }
 
-// CreateSecret saves a secret in org. It is never retried: a second try
-// would be refused as a duplicate.
+// CreateSecret saves a secret in org. It is not retried after an answer
+// that may have saved it (a second try would be refused as a duplicate),
+// only after "too many requests", which saved nothing.
 func (c *Client) CreateSecret(ctx context.Context, org string, req CreateSecretRequest) error {
 	return c.do(ctx, http.MethodPost, "/orgs/"+url.PathEscape(org)+"/secrets", nil, req, "", nil)
 }

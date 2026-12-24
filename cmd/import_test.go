@@ -372,8 +372,18 @@ func TestImport_PreviewErrors(t *testing.T) {
 			{status: 503, body: `{"error":"import_busy","message":"The importer is busy"}`, retryAfter: "1"},
 			{status: 503, body: `{"error":"import_busy","message":"The importer is busy"}`, retryAfter: "1"},
 		}, 0, "", 3},
-		{"rate limited: not retried", []fakeAnswer{{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"}},
+		{"rate limited, then read (retried with the same key)", []fakeAnswer{
+			{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"},
+			{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"},
+		}, 0, "", 3},
+		{"rate limited for a long time: not retried", []fakeAnswer{{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "60"}},
 			5, "Kubernetix is getting too many requests from acme-corp right now.\n", 1},
+		{"rate limited every time", []fakeAnswer{
+			{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"},
+			{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"},
+			{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"},
+			{status: 429, body: `{"error":"rate_limited","message":"Too many requests"}`, retryAfter: "1"},
+		}, 5, "Kubernetix is getting too many requests from acme-corp right now.\n", 4},
 		{"refused request", []fakeAnswer{{status: 400, body: `{"error":"invalid_request","message":"Invalid import request"}`}},
 			2, "Kubernetix didn't accept the request: Invalid import request.\n", 1},
 		{"translator failed", []fakeAnswer{{status: 500, body: `{"error":"import_failed","message":"The file could not be read"}`}},
@@ -1016,7 +1026,9 @@ func TestImport_Tokens(t *testing.T) {
 		}
 		h.env["DB_URL"] = canaryFlag
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--secret", "DB_URL"), 2)
-		if !strings.HasSuffix(h.err.String(), "Kubernetix didn't let this token save secrets.\nAdd DB_URL in the dashboard first, or deploy without it (--leave-empty DB_URL) and add it there after.\n") {
+		// --secret for one of them: the fix still names every secret the
+		// token can't save, so the suggested command works as it is.
+		if !strings.HasSuffix(h.err.String(), want) {
 			t.Errorf("stderr = %q", h.err.String())
 		}
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--leave-empty", "STRIPE_KEY", "--leave-empty", "DB_URL"), 0)
@@ -1029,6 +1041,12 @@ func TestImport_Tokens(t *testing.T) {
 		im.mode = needsAdmin
 		h.expect(h.run("import", "k8s.yaml", "--yes", "--leave-empty", "DB_URL"), 2)
 		want := "Only an admin can save secrets.\nAsk an admin to add STRIPE_KEY, or deploy without it (--leave-empty STRIPE_KEY).\n"
+		if !strings.HasSuffix(h.err.String(), want) {
+			t.Errorf("stderr = %q", h.err.String())
+		}
+		h.env["DB_URL"] = canaryFlag
+		h.expect(h.run("import", "k8s.yaml", "--yes", "--secret", "DB_URL"), 2)
+		want = "Only an admin can save secrets.\nAsk an admin to add STRIPE_KEY and DB_URL, or deploy without them (--leave-empty STRIPE_KEY --leave-empty DB_URL).\n"
 		if !strings.HasSuffix(h.err.String(), want) {
 			t.Errorf("stderr = %q", h.err.String())
 		}

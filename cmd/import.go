@@ -997,7 +997,15 @@ func (r *importRun) applyFlags() error {
 		}
 		if n := r.need("secret." + s.SaveAs); n != nil {
 			if n.cantSave() {
-				what, fix := r.cantSaveCopy([]*importNeed{n})
+				// Every secret this token can't save, not only this one:
+				// the others would stop the next run the same way.
+				var all []*importNeed
+				for _, m := range r.needs {
+					if m.cantSave() {
+						all = append(all, m)
+					}
+				}
+				what, fix := r.cantSaveCopy(all)
 				return &kxerr.Usage{Code: "import_input_needed", What: what, Fix: fix}
 			}
 			n.given, n.from = true, name

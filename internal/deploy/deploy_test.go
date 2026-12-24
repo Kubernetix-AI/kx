@@ -790,21 +790,24 @@ func TestRun_KeepsPollingThroughBriefOutages(t *testing.T) {
 }
 
 // A rate limit while waiting is not a deploy failure: kx waits as long as
-// Retry-After asks and polls again.
+// Retry-After asks and polls again. (A wait of up to 10 seconds is sat
+// out by the API client itself, for every request; this is a longer one.)
 func TestRun_RateLimitWhileWaitingIsWaitedOut(t *testing.T) {
 	e := newEnv(t)
-	e.api.getLimited, e.api.retryAfter = 3, "7"
+	e.api.getLimited, e.api.retryAfter = 3, "30"
 	res, err := e.run(e.options())
 	if err != nil || res.Status != "live" {
 		t.Fatalf("Run() = %+v, %v", res, err)
 	}
-	if n := countSleeps(e.clock, 7*time.Second); n != 3 {
-		t.Fatalf("slept %v, want three 7 s waits (Retry-After)", e.clock.sleeps)
+	if n := countSleeps(e.clock, 30*time.Second); n != 3 {
+		t.Fatalf("slept %v, want three 30 s waits (Retry-After)", e.clock.sleeps)
 	}
 
-	// Without Retry-After kx waits 5 seconds.
+	// Without Retry-After kx waits 5 seconds, once the client's own 3
+	// retries of a poll are used up: 32 answers are 8 polls, more than the
+	// failures kx rides out for outages.
 	e = newEnv(t)
-	e.api.getLimited = 8 // more than the failures kx rides out for outages
+	e.api.getLimited = 32
 	if res, err := e.run(e.options()); err != nil || res.Status != "live" {
 		t.Fatalf("Run() = %+v, %v", res, err)
 	}
@@ -819,7 +822,7 @@ func TestRun_RateLimitWhileWaitingForAnEarlierDeploy(t *testing.T) {
 	done := inFlight
 	done.Status = "ready"
 	e.api.lists = [][]api.Deployment{{inFlight}, {done}}
-	e.api.retryAfter = "9"
+	e.api.retryAfter = "19" // longer than the API client sits out by itself
 	e.clock.hook = func(n int) error {
 		if n == 1 {
 			e.api.mu.Lock()
@@ -831,8 +834,8 @@ func TestRun_RateLimitWhileWaitingForAnEarlierDeploy(t *testing.T) {
 	if res, err := e.run(e.options()); err != nil || res.Status != "live" {
 		t.Fatalf("Run() = %+v, %v", res, err)
 	}
-	if n := countSleeps(e.clock, 9*time.Second); n != 2 {
-		t.Fatalf("slept %v, want two 9 s waits", e.clock.sleeps)
+	if n := countSleeps(e.clock, 19*time.Second); n != 2 {
+		t.Fatalf("slept %v, want two 19 s waits", e.clock.sleeps)
 	}
 }
 

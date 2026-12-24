@@ -316,7 +316,9 @@ kx recognises GitHub Actions, GitLab CI, Bitbucket Pipelines, and any CI that se
   a row, then one every 6 minutes. In CI nothing would run the deploy again, so when that limit
   is reached kx says so and waits (up to about 6 minutes) instead of failing the job. While it
   waits for a deploy to go live, kx also rides out "too many requests" answers, waiting as long
-  as Kubernetix asks.
+  as Kubernetix asks. For every other request too (a token may send 100 a minute), kx waits
+  as long as Kubernetix asks, up to 10 seconds, and sends it again, up to 3 times, before it
+  stops with exit code 5.
 - **Docker settings are respected.** An existing `DOCKER_HOST`, `DOCKER_TLS_VERIFY` and
   `DOCKER_CERT_PATH` are used as they are. Without `DOCKER_HOST`, kx uses the active Docker
   context's address and TLS certificates. A buildx builder that keeps images in its own cache
