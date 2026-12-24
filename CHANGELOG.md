@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 (2026-12-24)
 
 - When Kubernetix answers "too many requests" (429), kx waits as long as Kubernetix asks, up
   to 10 seconds, and sends the request again, up to 3 times, instead of stopping at once with
